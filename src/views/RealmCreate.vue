@@ -786,10 +786,13 @@ const systemProductLabel = computed(() => {
   return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
 });
 
-// Per-gaming-system free realm limit — looks up the gamingSystems Pinia store by name.
-// Apps that register the store (RF-Vue, TheGame-Vue) get the per-gaming-system FreeRealms;
-// apps without it (RealmForge-Vue) fall back to account.Realms.
+// Free realm limit — the account's Free Realms setting (account.Realms) wins. Without one,
+// apps that register the gamingSystems Pinia store (RF-Vue, TheGame-Vue) use the
+// per-gaming-system FreeRealms; otherwise the limit is 3.
 const freeRealmLimit = computed(() => {
+  // The account's Free Realms setting wins; the gaming system value is only a default.
+  const accountLimit = accountStore.account?.Realms;
+  if (typeof accountLimit === 'number') return accountLimit;
   const gsId = import.meta.env.VITE_GAMING_SYSTEM_ID;
   if (gsId) {
     const pinia = getActivePinia();
@@ -797,7 +800,7 @@ const freeRealmLimit = computed(() => {
     const gs = gsStore?.getSystemById?.(gsId);
     if (gs?.FreeRealms !== undefined) return gs.FreeRealms;
   }
-  return accountStore.account?.Realms || 3;
+  return 3;
 });
 
 const gamingSystemFreeRealms = computed(() => {
@@ -808,7 +811,7 @@ const remainingRealms = computed(() => {
   const gsId = import.meta.env.VITE_GAMING_SYSTEM_ID;
   const ownedForGS = realmStore.arOwnedFreeRealms.filter(realm => {
     const realmGsId = realm.GamingSystem?.classes;
-    const gsMatch = typeof realmGsId === 'string' ? realmGsId : realmGsId?.GamingSystemID;
+    const gsMatch = (typeof realmGsId === 'string' ? realmGsId : realmGsId?.GamingSystemID) || realm.GamingSystemID;
     return gsMatch === gsId;
   }).length;
   const limit = gamingSystemFreeRealms.value;

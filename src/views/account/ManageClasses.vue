@@ -522,9 +522,11 @@ async function saveClassPackages() {
 
     // Sync EnabledClassIds so the backend filters correctly
     const allowed = allowedClassIds.value;
+    // Always carry GamingSystemID: when the stored value is the plain string form,
+    // the backend replaces it with this object, and the ID must survive that.
     const classesConfig = allowed !== null
-      ? { EnabledClassIds: [...computedEnabledClassIds.value] }
-      : { EnabledClassIds: null };
+      ? { GamingSystemID: gamingSystemId, EnabledClassIds: [...computedEnabledClassIds.value] }
+      : { GamingSystemID: gamingSystemId, EnabledClassIds: null };
 
     const syncResponse = await axios.put(
       `${BASE_URL}/realms/realm/${realmId}`,
@@ -577,6 +579,11 @@ onMounted(async () => {
       const token = await userStore.getValidToken();
       const realmId = realmStore.activeRealmId;
       const classesConfig = { EnabledClassIds: [...computedEnabledClassIds.value] };
+      // Keep GamingSystemID on the config so the realm stays tied to its gaming system
+      const repairGamingSystemId = gamingSystem.value?.ID;
+      if (repairGamingSystemId) {
+        classesConfig.GamingSystemID = repairGamingSystemId;
+      }
 
       const response = await axios.put(
         `${BASE_URL}/realms/realm/${realmId}`,
