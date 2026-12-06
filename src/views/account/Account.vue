@@ -327,9 +327,12 @@ const realmforgeSettingsUrl = computed(() => {
 // Emit events
 const emits = defineEmits(['set-room']);
 
-// Free realm limit — prefer per-gaming-system FreeRealms (set by app's gamingSystems store at init).
-// Falls back to account.Realms in apps that don't register a gamingSystems store.
+// Free realm limit — the account's Free Realms setting (account.Realms), falling back to the
+// per-gaming-system FreeRealms (set by app's gamingSystems store at init), then 3.
 const freeRealmLimit = computed(() => {
+    // The account's Free Realms setting wins; the gaming system value is only a default.
+    const accountLimit = accountStore.account?.Realms;
+    if (typeof accountLimit === 'number') return accountLimit;
     const gsId = import.meta.env.VITE_GAMING_SYSTEM_ID;
     if (gsId) {
         const pinia = getActivePinia();
@@ -337,7 +340,7 @@ const freeRealmLimit = computed(() => {
         const gs = gsStore?.getSystemById?.(gsId);
         if (gs?.FreeRealms !== undefined) return gs.FreeRealms;
     }
-    return accountStore.account?.Realms || 3;
+    return 3;
 });
 
 onMounted(async () => {

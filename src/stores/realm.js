@@ -62,7 +62,9 @@ export const useRealmStore = defineStore('realm', {
             if (typeof classes === 'string') {
                 return classes;
             }
-            return classes.GamingSystemID || null;
+            // A classes object without GamingSystemID (e.g. only EnabledClassIds)
+            // still belongs to the realm's top-level gaming system.
+            return classes.GamingSystemID || realm.GamingSystemID || null;
         },
         // Get enabled shop items for classes (from new object format)
         // Returns null if using old string format (all items enabled) or not set
