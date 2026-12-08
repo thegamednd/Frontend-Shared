@@ -449,11 +449,7 @@ export const useRealmStore = defineStore('realm', {
                     // Skipped while impersonating — an admin looking in shouldn't
                     // show up as the user's own visit. The Lambda drops it too.
                     if (!userStore.isImpersonating) {
-                        apiClient.put('/realms/user', {
-                            UserID: userStore.userSub,
-                            RealmID: this.activeRealmId,
-                            LastAccessedAt: new Date().toISOString()
-                        }).catch(() => {});
+                        this.stampVisit(this.activeRealmId).catch(() => {});
                     }
                 }
 
@@ -591,11 +587,7 @@ export const useRealmStore = defineStore('realm', {
             // Stamp last-accessed time on UserXRealm (fire-and-forget).
             // Skipped while impersonating — see init().
             if (!userStore.isImpersonating) {
-                apiClient.put('/realms/user', {
-                    UserID: userStore.userSub,
-                    RealmID: realmId,
-                    LastAccessedAt: new Date().toISOString()
-                }).catch(() => {});
+                this.stampVisit(realmId).catch(() => {});
             }
             
             // Load characters for the newly active realm
@@ -844,6 +836,24 @@ export const useRealmStore = defineStore('realm', {
                 console.error('Failed to repair spells config:', error);
                 return false;
             }
+        },
+
+        /**
+         * Record that this user opened a realm. A visit is what stops an unused
+         * free realm from being removed, so the local copy is updated too and
+         * any removal warning goes away at once.
+         */
+        async stampVisit(realmId) {
+            const userStore = useUserStore();
+            if (!realmId || userStore.isImpersonating) return false;
+            const at = new Date().toISOString();
+            await apiClient.put('/realms/user', {
+                UserID: userStore.userSub,
+                RealmID: realmId,
+                LastAccessedAt: at
+            });
+            if (this.realms[realmId]) this.realms[realmId].LastAccessedAt = at;
+            return true;
         },
 
         async deleteRealm(realmId) {

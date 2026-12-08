@@ -2,6 +2,8 @@ import { features } from '@shared/config/features';
 import { trackPageView } from '@shared/composables/useGoogleAnalytics';
 import { useRealmStore } from '@shared/stores/realm';
 import { useUserStore } from '@shared/stores/user';
+import { useAccountStore } from '@shared/stores/account';
+import { isRealmManagementPath } from '@shared/utils/realmAccess';
 
 export const sharedRoutes = [
     {
@@ -282,7 +284,9 @@ export function createRealmGuard(router) {
             return;
         }
 
-        if (to.meta.requiresActiveRealm) {
+        const managerOnly = isRealmManagementPath(to.path);
+
+        if (to.meta.requiresActiveRealm || managerOnly) {
             const userStore = useUserStore();
             const realmStore = useRealmStore();
 
@@ -333,6 +337,26 @@ export function createRealmGuard(router) {
                     next('/account');
                     return;
                 }
+            }
+
+            // Realm management pages are for the realm's owner and its Dungeon
+            // Masters (and platform administrators). A player is sent back to
+            // the Account page. The API refuses their writes as well; this
+            // keeps them from landing on a page they cannot use.
+            if (managerOnly) {
+                // Ownership is read from the account, which loads alongside the
+                // realms. Wait for it, or an owner reloading the page would be
+                // mistaken for a player.
+                const accountStore = useAccountStore();
+                let attempts = 0;
+                while (!accountStore.loaded && attempts < 100) {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    attempts++;
+                }
+            }
+            if (managerOnly && !(userStore.isOwner || userStore.isDM || userStore.isAdministrator)) {
+                next('/account');
+                return;
             }
         }
 

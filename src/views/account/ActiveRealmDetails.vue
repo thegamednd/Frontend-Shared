@@ -7,8 +7,38 @@
         Account
       </router-link>
       <span class="breadcrumb-separator">›</span>
-      <span class="breadcrumb-current">Active Realm</span>
+      <span class="breadcrumb-current">{{ realmStore.activeRealm?.Name || 'Realm' }}</span>
     </nav>
+
+    <!-- Realm toolbar: switch realm, enter realm -->
+    <div class="realm-toolbar">
+      <div class="realm-toolbar-left">
+        <label v-if="switchableRealms.length > 0" class="realm-switcher">
+          <span class="realm-switcher-label">Switch realm</span>
+          <select :value="realmStore.activeRealmId" :disabled="isSwitchingRealm" @change="switchRealm($event.target.value)">
+            <option :value="realmStore.activeRealmId">{{ realmStore.activeRealm?.Name }}</option>
+            <option v-for="realm in switchableRealms" :key="realm.RealmID" :value="realm.RealmID">{{ realm.Name }}</option>
+          </select>
+        </label>
+        <span class="realm-role">{{ realmRoleText }}</span>
+      </div>
+      <router-link to="/" class="enter-realm-btn">Enter realm</router-link>
+    </div>
+
+    <!-- Removal warning: unused free realms are removed after six months -->
+    <div v-if="removalDate" class="removal-banner" role="status">
+      <div class="removal-banner-text">
+        <p class="removal-banner-title">This realm will be removed on {{ formatRemovalDate(removalDate) }}</p>
+        <p class="removal-banner-detail">
+          <template v-if="removalLastOpened">Nobody has opened {{ realmStore.activeRealm?.Name }} since {{ removalLastOpened }}. </template>
+          Free realms that sit unused for six months are removed. Opening it once keeps it.
+        </p>
+        <p v-if="keepRealmError" class="removal-banner-error">{{ keepRealmError }}</p>
+      </div>
+      <button v-if="!userStore.isImpersonating" type="button" class="keep-realm-btn" :disabled="isKeepingRealm" @click="keepRealm">
+        {{ isKeepingRealm ? 'Saving...' : 'Keep this realm' }}
+      </button>
+    </div>
 
     <!-- Page Header -->
     <div class="page-header">
@@ -100,7 +130,7 @@
               <span v-if="hasPatreonBenefit" class="patreon-badge" title="Patreon Subscription">&#x1F17F;&#xFE0F;</span>
             </div>
             <div class="action-buttons">
-              <button @click="openSubscriptionDialog" class="manage-subscription-btn">
+              <button v-if="realmStore.isOwner" @click="openSubscriptionDialog" class="manage-subscription-btn">
                 Manage Subscription
               </button>
             </div>
@@ -109,8 +139,97 @@
       </div>
     </div>
 
+    <!-- Section tabs -->
+    <nav class="realm-tabs" aria-label="Realm sections">
+      <button
+        v-for="tab in tabs"
+        :key="tab.id"
+        type="button"
+        class="realm-tab"
+        :class="{ active: activeTab === tab.id }"
+        :aria-current="activeTab === tab.id ? 'page' : undefined"
+        @click="setTab(tab.id)"
+      >
+        {{ tab.label }}
+        <span v-if="tab.count" class="realm-tab-count">{{ tab.count }}</span>
+      </button>
+    </nav>
+
+    <!-- Overview -->
+    <div v-show="activeTab === 'overview'" class="overview-grid">
+      <div class="overview-main">
+        <section class="overview-card">
+          <h2>Needs your attention</h2>
+          <ul v-if="attentionItems.length > 0" class="attention-list">
+            <li v-for="item in attentionItems" :key="item.id" class="attention-item">
+              <div class="attention-text">
+                <p class="attention-title">{{ item.title }}</p>
+                <p class="attention-detail">{{ item.detail }}</p>
+              </div>
+              <router-link v-if="item.to" :to="item.to" class="attention-action">{{ item.action }}</router-link>
+              <button v-else type="button" class="attention-action" @click="item.run()">{{ item.action }}</button>
+            </li>
+          </ul>
+          <p v-else class="overview-empty">Nothing needs you right now.</p>
+        </section>
+
+        <section class="overview-card">
+          <div class="overview-card-header">
+            <h2>Players</h2>
+            <button v-if="realmStore.isOwner" type="button" class="overview-secondary-btn" @click="showInviteModal = true">Invite players</button>
+          </div>
+          <ul v-if="sortedActivePlayers.length > 0" class="overview-players">
+            <li v-for="player in sortedActivePlayers" :key="player.UserID" class="overview-player">
+              <span class="overview-player-name">{{ getPlayerDisplayName(player) }}</span>
+              <span class="overview-player-detail">{{ playerSummary(player) }}</span>
+            </li>
+          </ul>
+          <p v-else class="overview-empty">No players yet.</p>
+          <button type="button" class="overview-link" @click="setTab('players')">Manage players and roles</button>
+        </section>
+      </div>
+
+      <div class="overview-side">
+        <section class="overview-card">
+          <h2>Plan and limits</h2>
+          <p class="overview-plan-name">{{ realmTierName }} plan</p>
+          <div v-for="row in limitRows" :key="row.label" class="limit-row">
+            <div class="limit-row-text"><span>{{ row.label }}</span><span>{{ row.used }} of {{ row.max }}</span></div>
+            <div class="limit-bar"><div class="limit-bar-fill" :class="{ full: row.used >= row.max }" :style="{ width: row.percent + '%' }"></div></div>
+          </div>
+          <button v-if="realmStore.isOwner" type="button" class="overview-link" @click="openSubscriptionDialog">Change plan</button>
+        </section>
+
+        <section v-if="showContentTab" class="overview-card">
+          <h2>Game content</h2>
+          <p class="overview-value">{{ gamingSystemDisplayName || 'No RPG system selected' }}</p>
+          <button type="button" class="overview-link" @click="setTab('content')">Choose what players can use</button>
+        </section>
+
+        <section class="overview-card">
+          <h2>Realm date</h2>
+          <p class="overview-value">{{ formatCurrentDate() }}</p>
+          <button type="button" class="overview-link" @click="setTab('look')">Calendar and look</button>
+        </section>
+      </div>
+    </div>
+
+    <!-- Plan (shown on the Plan and settings tab, above Delete) -->
+    <section v-show="activeTab === 'plan'" class="overview-card plan-card">
+      <div class="overview-card-header">
+        <h2>Plan and limits</h2>
+        <button v-if="realmStore.isOwner" type="button" class="overview-secondary-btn" @click="openSubscriptionDialog">Manage subscription</button>
+      </div>
+      <p class="overview-plan-name">{{ realmTierName }} plan</p>
+      <div v-for="row in limitRows" :key="row.label" class="limit-row">
+        <div class="limit-row-text"><span>{{ row.label }}</span><span>{{ row.used }} of {{ row.max }}</span></div>
+        <div class="limit-bar"><div class="limit-bar-fill" :class="{ full: row.used >= row.max }" :style="{ width: row.percent + '%' }"></div></div>
+      </div>
+      <p v-if="realmStore.isFreeTier" class="overview-note">Free realms that nobody opens for six months are removed. Paid plans raise these limits and are never removed for inactivity.</p>
+    </section>
+
     <!-- Sessions Section -->
-    <div class="sessions-section">
+    <div v-show="activeTab === 'sessions'" class="sessions-section">
       <div class="section-header">
         <h2>
           <span class="material-symbols-outlined">event</span>
@@ -160,7 +279,7 @@
     </div>
 
     <!-- Player Management Section -->
-    <div class="player-management">
+    <div v-show="activeTab === 'players'" class="player-management">
       <div class="section-header">
         <h2>
           <span class="material-symbols-outlined">group</span>
@@ -183,7 +302,7 @@
         <div class="widget-header">
           <h3>Active Players</h3>
           <div class="player-count-info">
-            {{ realmStore.activePlayersCount }} players online
+            {{ realmStore.activePlayersCount }} active players
             <span v-if="realmStore.remainingPlayerSlots > 0" class="slots-remaining">
               • {{ realmStore.remainingPlayerSlots }} slots available
             </span>
@@ -367,7 +486,7 @@
     </div>
 
     <!-- Calendar Section -->
-    <div class="calendar-section">
+    <div v-show="activeTab === 'look'" class="calendar-section">
       <div class="section-header">
         <h2>
           <span class="material-symbols-outlined">calendar_today</span>
@@ -394,14 +513,14 @@
 
     <!-- Gaming System Section -->
     <template v-if="features.hasGamingSystems && hasGamingSystemRoute">
-      <div class="gaming-system-section">
+      <div v-show="activeTab === 'content'" class="gaming-system-section">
         <div class="section-header">
           <h2>
             <span class="material-symbols-outlined">extension</span>
             Gaming System
           </h2>
           <div class="header-actions">
-            <router-link v-if="realmStore.isOwner || realmStore.isDM" to="/account/gaming-system" class="manage-gaming-system-btn">
+            <router-link v-if="realmStore.isOwner || realmStore.isRealmDM" to="/account/gaming-system" class="manage-gaming-system-btn">
               <span class="material-symbols-outlined">settings</span>
               Manage
             </router-link>
@@ -421,7 +540,7 @@
     </template>
 
     <!-- Display Preferences Section -->
-    <div class="display-prefs-section">
+    <div v-show="activeTab === 'look'" class="display-prefs-section">
       <div class="section-header">
         <h2>
           <span class="material-symbols-outlined">palette</span>
@@ -460,7 +579,7 @@
     </div>
 
     <!-- Tracker Section -->
-    <div class="display-prefs-section tracker-section">
+    <div v-show="activeTab === 'look'" class="display-prefs-section tracker-section">
       <div class="section-header">
         <h2>
           <span class="material-symbols-outlined">token</span>
@@ -490,14 +609,14 @@
     </div>
 
     <!-- Delete Realm Section (Owner Only) -->
-    <div v-if="realmStore.isOwner" class="delete-realm-section">
+    <div v-if="realmStore.isOwner" v-show="activeTab === 'plan'" class="delete-realm-section">
       <div class="danger-card">
         <div class="danger-card-header">
           <span class="material-symbols-outlined danger-icon">warning</span>
           <h2>Delete This Realm</h2>
         </div>
         <p class="danger-description">
-          Permanently delete this realm and all its data. We may not be able to restore your realm, so be careful here.
+          Delete this realm and all its data. We keep a backup and can usually restore the realm if you contact us, but treat this as permanent.
         </p>
         <button @click="showDeleteRealmDialog = true" class="btn-delete-realm">
           <span class="material-symbols-outlined">delete_forever</span>
@@ -525,7 +644,7 @@
           <span class="material-symbols-outlined">warning</span>
           <div class="warning-content">
             <strong>This action is permanent</strong>
-            <p>All realm data will be permanently deleted, including characters, articles, maps, sessions, reports, invitations, and custom content. We may not be able to restore your realm, so be careful here.</p>
+            <p>All realm data will be permanently deleted, including characters, articles, maps, sessions, reports, invitations, and custom content. We keep a backup and can usually restore the realm if you contact us, but treat this as permanent.</p>
           </div>
         </div>
 
@@ -1470,6 +1589,8 @@ import { features } from '@shared/config/features';
 import { RPG_RULESETS, DND5E_RULESET, REALMFORGE_GAMING_SYSTEM_ID } from '@shared/constants/gamingSystems';
 import BillingLocationPicker from '@shared/components/billing/BillingLocationPicker.vue';
 import RealmTracker from '@shared/components/widgets/RealmTracker.vue';
+import { realmRemovalDate, formatRemovalDate, formatLastOpened } from '@shared/utils/realmRemoval';
+import { canManageRealm } from '@shared/utils/realmAccess';
 
 // Conditionally import PayPal store and component
 const PayPalSubscriptionButton = shallowRef(null);
@@ -1796,6 +1917,159 @@ const sortedActivePlayers = computed(() => {
 // Check if current user has write access
 const hasWriteAccess = computed(() => {
   return userStore.isAdmin || userStore.isOwner || userStore.writeAccess;
+});
+
+// ---- Realm home: tabs, overview, removal warning, realm switcher ----
+
+const showContentTab = computed(() => features.hasGamingSystems && hasGamingSystemRoute);
+
+const tabs = computed(() => [
+  { id: 'overview', label: 'Overview' },
+  { id: 'players', label: 'Players', count: `${realmStore.activePlayersCount} of ${realmStore.maxPlayersLimit}` },
+  { id: 'sessions', label: 'Sessions' },
+  ...(showContentTab.value ? [{ id: 'content', label: 'Game content' }] : []),
+  { id: 'look', label: 'Look and calendar' },
+  { id: 'plan', label: 'Plan and settings' }
+]);
+
+// The tab lives in the URL (?tab=players) so links and the back button work.
+const activeTab = computed(() => {
+  const requested = route.query.tab;
+  return tabs.value.some(tab => tab.id === requested) ? requested : 'overview';
+});
+
+const setTab = (id) => {
+  const query = { ...route.query };
+  if (id === 'overview') delete query.tab;
+  else query.tab = id;
+  router.replace({ query });
+};
+
+const playerSummary = (player) => {
+  if (player.Role === 'DM') return 'Dungeon Master';
+  if (player.Active === false) return 'Inactive';
+  return getActiveCharacterName(player.ActiveCharacter) || 'No character chosen';
+};
+
+const limitRows = computed(() => {
+  const rows = [{ label: 'Players', used: realmStore.activePlayersCount, max: realmStore.maxPlayersLimit }];
+  const freeRealms = accountStore.account?.Realms;
+  if (realmStore.isOwner && realmStore.isFreeTier && typeof freeRealms === 'number' && freeRealms > 0) {
+    rows.push({ label: 'Free realms you own', used: realmStore.arOwnedFreeRealms.length, max: freeRealms });
+  }
+  return rows.map(row => ({ ...row, percent: Math.min(100, Math.round((row.used / row.max) * 100)) }));
+});
+
+const attentionItems = computed(() => {
+  const items = [];
+  const isOwner = realmStore.isOwner;
+  const runsRealm = isOwner || realmStore.isRealmDM;
+
+  const invites = pendingInvitations.value.length;
+  if (isOwner && invites > 0) {
+    items.push({
+      id: 'invitations',
+      title: invites === 1 ? '1 invitation has not been answered' : `${invites} invitations have not been answered`,
+      detail: 'Resend or cancel them from the player list',
+      action: 'Review',
+      run: () => setTab('players')
+    });
+  }
+
+  if (runsRealm && sessionStore.upcomingSessions.length === 0) {
+    items.push({
+      id: 'session',
+      title: 'No session is scheduled',
+      detail: 'Players see upcoming sessions on their home page',
+      action: 'Schedule a session',
+      to: '/account/active-realm/sessions'
+    });
+  }
+
+  const seats = realmStore.remainingPlayerSlots;
+  if (isOwner && seats <= 1) {
+    items.push({
+      id: 'seats',
+      title: seats === 0 ? 'No player seats left' : 'One player seat left',
+      detail: `${realmStore.activePlayersCount} of ${realmStore.maxPlayersLimit} seats are taken on the ${realmTierName.value} plan`,
+      action: 'Compare plans',
+      run: () => openSubscriptionDialog()
+    });
+  }
+
+  const withoutCharacter = sortedActivePlayers.value.filter(
+    player => player.Role !== 'DM' && player.Active !== false && !player.ActiveCharacter
+  ).length;
+  if (runsRealm && withoutCharacter > 0) {
+    items.push({
+      id: 'characters',
+      title: withoutCharacter === 1 ? '1 player has not chosen a character' : `${withoutCharacter} players have not chosen a character`,
+      detail: 'You can pick one for them in the player list',
+      action: 'Open players',
+      run: () => setTab('players')
+    });
+  }
+
+  if (runsRealm && showContentTab.value && !gamingSystemDisplayName.value) {
+    items.push({
+      id: 'system',
+      title: 'No RPG system is selected',
+      detail: 'Classes, spells and other content come from the system',
+      action: 'Choose one',
+      run: () => setTab('content')
+    });
+  }
+
+  return items;
+});
+
+// Removal warning
+const removalDate = computed(() => realmRemovalDate(realmStore.activeRealm));
+const removalLastOpened = computed(() => formatLastOpened(realmStore.activeRealm?.InactivityPolicy?.LastActive));
+const isKeepingRealm = ref(false);
+const keepRealmError = ref('');
+
+const keepRealm = async () => {
+  if (isKeepingRealm.value) return;
+  isKeepingRealm.value = true;
+  keepRealmError.value = '';
+  try {
+    await realmStore.stampVisit(realmStore.activeRealmId);
+  } catch (error) {
+    console.error('Failed to keep realm:', error);
+    keepRealmError.value = 'That did not save. Check your connection and try again.';
+  } finally {
+    isKeepingRealm.value = false;
+  }
+};
+
+// Realm switcher. Switching reloads the app, as it does from the Account page.
+const switchableRealms = computed(() =>
+  (realmStore.arRealms || [])
+    // Only realms this user may manage: this page is not for players.
+    .filter(realm => realm.RealmID !== realmStore.activeRealmId
+      && canManageRealm(realm, userStore.userSub, accountStore.account?.AccountID))
+    .sort((a, b) => (a.Name || '').localeCompare(b.Name || ''))
+);
+const isSwitchingRealm = ref(false);
+
+const switchRealm = async (realmId) => {
+  if (!realmId || realmId === realmStore.activeRealmId || isSwitchingRealm.value) return;
+  isSwitchingRealm.value = true;
+  try {
+    await userStore.setPref('ActiveRealm', realmId);
+    window.location.assign(router.resolve({ path: '/account/active-realm' }).href);
+  } catch (error) {
+    console.error('Failed to switch realm:', error);
+    isSwitchingRealm.value = false;
+    alert('Could not switch realm. Please try again.');
+  }
+};
+
+const realmRoleText = computed(() => {
+  if (realmStore.isOwner) return 'You own this realm';
+  if (realmStore.isRealmDM) return 'You are the Dungeon Master';
+  return 'You play in this realm';
 });
 
 // Get characters belonging to a specific player
@@ -2858,6 +3132,8 @@ const loadPendingInvitations = async () => {
 
 // Subscription dialog functions
 const openSubscriptionDialog = async () => {
+  // Only the owner changes the plan; a Dungeon Master manages play, not billing.
+  if (!realmStore.isOwner) return;
   showSubscriptionDialog.value = true;
   billingInterval.value = realmBillingInterval.value;
   // Load subscriptions when opening dialog
@@ -3424,7 +3700,7 @@ onMounted(async () => {
   // Handle ?tier= and ?interval= query params for cross-subdomain subscription deep link
   const tierParam = route.query.tier;
   const intervalParam = route.query.interval;
-  if (tierParam) {
+  if (tierParam && realmStore.isOwner) {
     router.replace({ path: route.path, query: {} });
     if (intervalParam === 'annual' || intervalParam === 'monthly') {
       billingInterval.value = intervalParam;
@@ -7220,4 +7496,377 @@ onMounted(async () => {
   font-style: italic;
   color: color-mix(in srgb, var(--theme-text) 70%, transparent);
 }
-</style>
+
+/* ---- Realm home: toolbar, removal banner, tabs, overview ---- */
+.realm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.realm-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  min-width: 0;
+}
+
+.realm-switcher {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  color: var(--theme-text-secondary);
+}
+
+.realm-switcher select {
+  min-height: 44px;
+  max-width: 16rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--theme-accent-muted);
+  background: var(--theme-bg-surface);
+  color: var(--theme-text-primary);
+  font-size: 1rem;
+}
+
+.realm-role {
+  font-size: 0.9rem;
+  color: var(--theme-text-secondary);
+}
+
+.enter-realm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.6rem 1.4rem;
+  border-radius: 0.6rem;
+  background: var(--theme-accent);
+  color: var(--theme-bg-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.enter-realm-btn:hover {
+  background: var(--theme-accent-hover);
+}
+
+.removal-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--theme-accent);
+  border-radius: 0.75rem;
+  background: rgba(255, 197, 129, 0.08);
+}
+
+.removal-banner-text {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+
+.removal-banner-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}
+
+.removal-banner-detail {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--theme-text-secondary);
+}
+
+.removal-banner-error {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+  color: var(--theme-danger);
+}
+
+.keep-realm-btn {
+  min-height: 44px;
+  padding: 0.6rem 1.1rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--theme-accent);
+  background: transparent;
+  color: var(--theme-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.keep-realm-btn:hover:not(:disabled) {
+  background: rgba(255, 197, 129, 0.12);
+}
+
+.keep-realm-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.realm-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--theme-border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.realm-tab {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0.7rem 0.9rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--theme-text-secondary);
+  font-size: 0.95rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.realm-tab:hover {
+  color: var(--theme-text-primary);
+}
+
+.realm-tab.active {
+  color: var(--theme-accent);
+  border-bottom-color: var(--theme-accent);
+  font-weight: 600;
+}
+
+.realm-tab:focus-visible,
+.overview-link:focus-visible,
+.attention-action:focus-visible,
+.keep-realm-btn:focus-visible,
+.enter-realm-btn:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+.realm-tab-count {
+  margin-left: 0.35rem;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+.overview-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.overview-main {
+  flex: 999 1 26rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.overview-side {
+  flex: 1 1 18rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.overview-card {
+  padding: 1.25rem;
+  border: 1px solid #444;
+  border-radius: 1rem;
+  background: linear-gradient(135deg, var(--theme-bg-surface) 0%, #2a3a5a 100%);
+}
+
+.plan-card {
+  margin-bottom: 1rem;
+}
+
+.overview-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--theme-accent);
+}
+
+.overview-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.overview-secondary-btn {
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--theme-accent-muted);
+  background: transparent;
+  color: var(--theme-text-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.overview-secondary-btn:hover {
+  border-color: var(--theme-accent);
+}
+
+.attention-list,
+.overview-players {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.attention-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.attention-item:last-child,
+.overview-player:last-child {
+  border-bottom: 0;
+}
+
+.attention-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.attention-title {
+  margin: 0;
+  font-weight: 500;
+  color: var(--theme-text-primary);
+}
+
+.attention-detail {
+  margin: 0.2rem 0 0;
+  font-size: 0.85rem;
+  color: var(--theme-text-secondary);
+}
+
+.attention-action,
+.overview-link {
+  min-height: 44px;
+  padding: 0.5rem 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-accent);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.attention-action:hover,
+.overview-link:hover {
+  color: var(--theme-accent-hover);
+  text-decoration: underline;
+}
+
+.overview-link {
+  margin-top: 0.5rem;
+}
+
+.overview-empty,
+.overview-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--theme-text-secondary);
+}
+
+.overview-player {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.1rem 1rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.overview-player-name {
+  font-weight: 500;
+  color: var(--theme-text-primary);
+}
+
+.overview-player-detail {
+  font-size: 0.9rem;
+  color: var(--theme-text-secondary);
+}
+
+.overview-plan-name,
+.overview-value {
+  margin: 0.5rem 0 0;
+  color: var(--theme-text-primary);
+}
+
+.limit-row {
+  margin-top: 0.85rem;
+}
+
+.limit-row-text {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+  color: var(--theme-text-primary);
+}
+
+.limit-bar {
+  height: 6px;
+  margin-top: 0.4rem;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.limit-bar-fill {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--theme-info);
+}
+
+.limit-bar-fill.full {
+  background: var(--theme-accent);
+}
+
+@media (max-width: 600px) {
+  .enter-realm-btn,
+  .keep-realm-btn {
+    width: 100%;
+  }
+
+  .realm-switcher {
+    width: 100%;
+  }
+
+  .realm-switcher select {
+    flex: 1;
+    max-width: none;
+  }
+
+  .realm-switcher-label {
+    flex: 0 0 auto;
+  }
+}
+</style>
