@@ -130,8 +130,13 @@
                             <button v-else type="button" class="action-btn primary" @click="activateRealm(realm.RealmID)">
                                 Enter
                             </button>
-                            <button type="button" class="action-btn manage" @click="manageRealm(realm.RealmID)">
-                                {{ isRealmOwner(realm) ? 'Manage' : 'Details' }}
+                            <button
+                                v-if="canManage(realm)"
+                                type="button"
+                                class="action-btn manage"
+                                @click="manageRealm(realm.RealmID)"
+                            >
+                                Manage
                             </button>
                         </template>
                     </div>
@@ -239,6 +244,7 @@ import { useAccountStore } from '@shared/stores/account';
 import { useRealmStore } from '@shared/stores/realm';
 import { useUserStore } from '@shared/stores/user';
 import { useRouter } from 'vue-router';
+import { canManageRealm } from '@shared/utils/realmAccess';
 import { realmRemovalDate, formatRemovalDate, formatLastOpened } from '@shared/utils/realmRemoval';
 
 const accountStore = useAccountStore();
@@ -351,6 +357,9 @@ const realmGroups = computed(() => {
 
 const removalDateFor = (realm) => realmRemovalDate(realm);
 
+// Only the owner and Dungeon Masters get a Manage button; players do not.
+const canManage = (realm) => canManageRealm(realm, userStore.userSub, accountStore.account?.AccountID);
+
 const planName = (realm) => {
     const tier = realm.SubscriptionPlan;
     if (!tier || String(tier).toLowerCase() === 'free') return 'Free';
@@ -391,6 +400,8 @@ const keepRealm = async (realmId) => {
 // Manage a realm. The management page works on the active realm, so a
 // different realm is switched to first (with the usual reload).
 const manageRealm = (realmId) => {
+    const realm = realmStore.arRealms.find(r => r.RealmID === realmId);
+    if (!canManage(realm)) return;
     if (realmStore.activeRealmId === realmId) {
         router.push('/account/active-realm');
         return;

@@ -130,7 +130,7 @@
               <span v-if="hasPatreonBenefit" class="patreon-badge" title="Patreon Subscription">&#x1F17F;&#xFE0F;</span>
             </div>
             <div class="action-buttons">
-              <button @click="openSubscriptionDialog" class="manage-subscription-btn">
+              <button v-if="realmStore.isOwner" @click="openSubscriptionDialog" class="manage-subscription-btn">
                 Manage Subscription
               </button>
             </div>
@@ -197,7 +197,7 @@
             <div class="limit-row-text"><span>{{ row.label }}</span><span>{{ row.used }} of {{ row.max }}</span></div>
             <div class="limit-bar"><div class="limit-bar-fill" :class="{ full: row.used >= row.max }" :style="{ width: row.percent + '%' }"></div></div>
           </div>
-          <button type="button" class="overview-link" @click="openSubscriptionDialog">{{ realmStore.isOwner ? 'Change plan' : 'See plans' }}</button>
+          <button v-if="realmStore.isOwner" type="button" class="overview-link" @click="openSubscriptionDialog">Change plan</button>
         </section>
 
         <section v-if="showContentTab" class="overview-card">
@@ -218,7 +218,7 @@
     <section v-show="activeTab === 'plan'" class="overview-card plan-card">
       <div class="overview-card-header">
         <h2>Plan and limits</h2>
-        <button type="button" class="overview-secondary-btn" @click="openSubscriptionDialog">Manage subscription</button>
+        <button v-if="realmStore.isOwner" type="button" class="overview-secondary-btn" @click="openSubscriptionDialog">Manage subscription</button>
       </div>
       <p class="overview-plan-name">{{ realmTierName }} plan</p>
       <div v-for="row in limitRows" :key="row.label" class="limit-row">
@@ -1590,6 +1590,7 @@ import { RPG_RULESETS, DND5E_RULESET, REALMFORGE_GAMING_SYSTEM_ID } from '@share
 import BillingLocationPicker from '@shared/components/billing/BillingLocationPicker.vue';
 import RealmTracker from '@shared/components/widgets/RealmTracker.vue';
 import { realmRemovalDate, formatRemovalDate, formatLastOpened } from '@shared/utils/realmRemoval';
+import { canManageRealm } from '@shared/utils/realmAccess';
 
 // Conditionally import PayPal store and component
 const PayPalSubscriptionButton = shallowRef(null);
@@ -2045,7 +2046,9 @@ const keepRealm = async () => {
 // Realm switcher. Switching reloads the app, as it does from the Account page.
 const switchableRealms = computed(() =>
   (realmStore.arRealms || [])
-    .filter(realm => realm.RealmID !== realmStore.activeRealmId && realm.UserActive !== false)
+    // Only realms this user may manage: this page is not for players.
+    .filter(realm => realm.RealmID !== realmStore.activeRealmId
+      && canManageRealm(realm, userStore.userSub, accountStore.account?.AccountID))
     .sort((a, b) => (a.Name || '').localeCompare(b.Name || ''))
 );
 const isSwitchingRealm = ref(false);
@@ -3129,6 +3132,8 @@ const loadPendingInvitations = async () => {
 
 // Subscription dialog functions
 const openSubscriptionDialog = async () => {
+  // Only the owner changes the plan; a Dungeon Master manages play, not billing.
+  if (!realmStore.isOwner) return;
   showSubscriptionDialog.value = true;
   billingInterval.value = realmBillingInterval.value;
   // Load subscriptions when opening dialog
@@ -3695,7 +3700,7 @@ onMounted(async () => {
   // Handle ?tier= and ?interval= query params for cross-subdomain subscription deep link
   const tierParam = route.query.tier;
   const intervalParam = route.query.interval;
-  if (tierParam) {
+  if (tierParam && realmStore.isOwner) {
     router.replace({ path: route.path, query: {} });
     if (intervalParam === 'annual' || intervalParam === 'monthly') {
       billingInterval.value = intervalParam;
