@@ -25,50 +25,6 @@
             </div>
         </header>
 
-        <!-- Quick Stats Dashboard -->
-        <section class="stats-grid" v-if="accountStore.accountId">
-            <div class="stat-card">
-                <div class="stat-icon">
-                    <span class="material-symbols-outlined">public</span>
-                </div>
-                <div class="stat-content">
-                    <div class="stat-value">{{ realmStore.arOwnedRealms?.length || 0 }}</div>
-                    <div class="stat-label">Owned Realms</div>
-                    <div class="stat-progress">
-                        <div class="progress-bar">
-                            <div class="progress-fill" :style="{ width: realmUsagePercentage + '%' }"></div>
-                        </div>
-                        <span class="progress-text">{{ realmStore.arOwnedRealms?.length || 0 }}/{{ freeRealmLimit }}</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="stat-card">
-                <div class="stat-icon">
-                    <span class="material-symbols-outlined">group</span>
-                </div>
-                <div class="stat-content">
-                    <div class="stat-value">{{ totalPlayers }}</div>
-                    <div class="stat-label">Total Players</div>
-                    <div class="stat-meta">Across all realms</div>
-                </div>
-            </div>
-
-            <template v-if="features.hasShop">
-                <router-link to="/account/purchased-items" class="stat-card stat-card-link">
-                    <div class="stat-icon">
-                        <span class="material-symbols-outlined">shopping_bag</span>
-                    </div>
-                    <div class="stat-content">
-                        <div class="stat-value">{{ purchasedItemsCount }}</div>
-                        <div class="stat-label">Purchased Items</div>
-                        <div class="stat-meta">View all purchases</div>
-                    </div>
-                </router-link>
-            </template>
-
-        </section>
-
         <!-- Account Creation Section -->
         <section v-if="!accountStore.accountId" class="account-creation">
             <AccountCreate />
@@ -93,26 +49,22 @@
             </div>
         </section>
 
-        <!-- Active Realm Section -->
-        <section v-if="realmStore.activeRealm" class="active-realm-section">
-            <div class="section-header">
-                <h2>
-                    <span class="material-symbols-outlined">star</span>
-                    Active Realm
-                </h2>
-            </div>
-            <div class="active-realm-card">
-                <ActiveRealm />
-            </div>
-        </section>
-
-        <!-- Realms Section -->
+        <!-- Realms Section: the list comes first, it is what people act on -->
         <section class="realms-section" v-if="accountStore.accountId">
             <div class="section-header">
-                <h2>
-                    <span class="material-symbols-outlined">public</span>
-                    My Realms
-                </h2>
+                <div class="realms-heading">
+                    <h2>
+                        <span class="material-symbols-outlined">public</span>
+                        Your realms
+                    </h2>
+                    <p class="realms-summary">
+                        {{ realmStore.arOwnedRealms?.length || 0 }} of {{ freeRealmLimit }} realms owned
+                        <template v-if="features.hasShop">
+                            <span aria-hidden="true">|</span>
+                            <router-link to="/account/purchased-items">{{ purchasedItemsCount }} purchased {{ purchasedItemsCount === 1 ? 'item' : 'items' }}</router-link>
+                        </template>
+                    </p>
+                </div>
                 <div class="header-actions">
                     <button
                         v-if="(realmStore.arOwnedRealms?.length || 0) < accountStore.account.Realms"
@@ -125,7 +77,6 @@
                 </div>
             </div>
 
-            <!-- Realms, grouped: the ones you run, then the ones you play in -->
             <template v-if="filteredRealms.length">
             <div v-for="group in realmGroups" :key="group.id" class="realm-group">
             <h3 v-if="realmGroups.length > 1" class="realm-group-title">{{ group.title }}</h3>
@@ -139,109 +90,50 @@
                         deactivated: realm.UserActive === false
                     }"
                 >
-                    <div class="realm-header">
-                        <div class="realm-icon">
-                            <span class="material-symbols-outlined">public</span>
-                        </div>
-                        <div class="realm-badges">
-                            <span
-                                v-if="isRealmOwner(realm)"
-                                class="ownership-badge owner"
-                                title="You own this realm"
-                            >
-                                <span class="material-symbols-outlined">shield</span>
-                            </span>
-                            <span
-                                v-else
-                                class="ownership-badge player"
-                                title="You are a player in this realm"
-                            >
-                                <span class="material-symbols-outlined">person</span>
-                            </span>
-                            <span
-                                v-if="realm.UserActive === false"
-                                class="status-badge deactivated"
-                            >
-                                Deactivated
-                            </span>
-                            <span
-                                v-else-if="userStore.activeRealmId === realm.RealmID"
-                                class="status-badge active"
-                            >
-                                Active
-                            </span>
-                        </div>
+                    <div class="realm-card-top">
+                        <h3 class="realm-name">{{ realm.Name }}</h3>
+                        <span v-if="realm.UserActive === false" class="status-badge deactivated">Deactivated</span>
+                        <span v-else-if="userStore.activeRealmId === realm.RealmID" class="status-badge active">Active</span>
                     </div>
 
-                    <div class="realm-content">
-                        <h3 class="realm-name">{{ realm.Name }}</h3>
-                        <p class="realm-description" v-html="realm.Description || 'No description provided'"></p>
+                    <div v-if="realm.Description" class="realm-description" v-html="realm.Description"></div>
 
-                        <div class="realm-stats">
-                            <div class="stat-item">
-                                <span class="material-symbols-outlined">group</span>
-                                <span>{{ getActiveRealmPlayerCount(realm.RealmID) }}/{{ realm.MaxPlayers || 5 }} players</span>
-                            </div>
-                            <div class="stat-item">
-                                <span class="material-symbols-outlined">calendar_month</span>
-                                <span>{{ realmOpenedText(realm) }}</span>
-                            </div>
-                            <div v-if="isRealmAtCapacity(realm)" class="stat-item capacity-warning">
-                                <span class="material-symbols-outlined">warning</span>
-                                <span>At capacity</span>
-                            </div>
-                        </div>
+                    <p class="realm-summary-line">{{ realmSummary(realm) }}</p>
 
-                        <!-- Unused free realms are removed after six months -->
-                        <div v-if="removalDateFor(realm)" class="realm-removal" role="status">
-                            <p class="realm-removal-text">Removed on {{ formatRemovalDate(removalDateFor(realm)) }} unless opened</p>
-                            <button
-                                v-if="!userStore.isImpersonating"
-                                type="button"
-                                class="realm-keep-btn"
-                                :disabled="keepingRealmId === realm.RealmID"
-                                @click="keepRealm(realm.RealmID)"
-                            >
-                                {{ keepingRealmId === realm.RealmID ? 'Saving...' : 'Keep this realm' }}
-                            </button>
-                        </div>
+                    <!-- Unused free realms are removed after six months -->
+                    <div v-if="removalDateFor(realm)" class="realm-removal" role="status">
+                        <p class="realm-removal-text">Removed on {{ formatRemovalDate(removalDateFor(realm)) }} unless opened</p>
+                        <button
+                            v-if="!userStore.isImpersonating"
+                            type="button"
+                            class="realm-keep-btn"
+                            :disabled="keepingRealmId === realm.RealmID"
+                            @click="keepRealm(realm.RealmID)"
+                        >
+                            {{ keepingRealmId === realm.RealmID ? 'Saving...' : 'Keep this realm' }}
+                        </button>
                     </div>
 
                     <div class="realm-actions">
-                        <button
-                            v-if="realm.UserActive === false"
-                            class="action-btn deactivated"
-                            disabled
-                        >
+                        <button v-if="realm.UserActive === false" class="action-btn deactivated" disabled>
                             <span class="material-symbols-outlined">block</span>
                             Deactivated
                         </button>
-                        <button
-                            v-else-if="userStore.activeRealmId !== realm.RealmID"
-                            @click="activateRealm(realm.RealmID)"
-                            class="action-btn primary"
-                        >
-                            <span class="material-symbols-outlined">play_arrow</span>
-                            Enter Realm
-                        </button>
-                        <button
-                            v-else
-                            class="action-btn active"
-                            disabled
-                        >
-                            <span class="material-symbols-outlined">check_circle</span>
-                            Current Realm
-                        </button>
-
-                        <button
-                            v-if="realm.UserActive !== false"
-                            type="button"
-                            class="action-btn manage"
-                            @click="manageRealm(realm.RealmID)"
-                        >
-                            <span class="material-symbols-outlined">settings</span>
-                            {{ isRealmOwner(realm) ? 'Manage' : 'Details' }}
-                        </button>
+                        <template v-else>
+                            <router-link
+                                v-if="userStore.activeRealmId === realm.RealmID"
+                                to="/"
+                                class="action-btn primary"
+                            >
+                                Enter
+                            </router-link>
+                            <button v-else type="button" class="action-btn primary" @click="activateRealm(realm.RealmID)">
+                                Enter
+                            </button>
+                            <button type="button" class="action-btn manage" @click="manageRealm(realm.RealmID)">
+                                {{ isRealmOwner(realm) ? 'Manage' : 'Details' }}
+                            </button>
+                        </template>
                     </div>
                 </div>
             </div>
@@ -271,6 +163,19 @@
                         </button>
                     </div>
                 </div>
+            </div>
+        </section>
+
+        <!-- Sessions and fellow players, for members who do not run the active realm -->
+        <section v-if="realmStore.activeRealm && !(userStore.isDM || userStore.isOwner)" class="active-realm-section">
+            <div class="section-header">
+                <h2>
+                    <span class="material-symbols-outlined">event</span>
+                    Sessions and players
+                </h2>
+            </div>
+            <div class="active-realm-card">
+                <ActiveRealm />
             </div>
         </section>
 
@@ -445,6 +350,23 @@ const realmGroups = computed(() => {
 // Methods
 
 const removalDateFor = (realm) => realmRemovalDate(realm);
+
+const planName = (realm) => {
+    const tier = realm.SubscriptionPlan;
+    if (!tier || String(tier).toLowerCase() === 'free') return 'Free';
+    return String(tier).charAt(0).toUpperCase() + String(tier).slice(1);
+};
+
+// One line per card: plan (owners only), seats, last opened.
+const realmSummary = (realm) => {
+    const players = getActiveRealmPlayerCount(realm.RealmID);
+    const max = realm.MaxPlayers || 5;
+    const parts = [];
+    if (isRealmOwner(realm)) parts.push(`${planName(realm)} plan`);
+    parts.push(`${players} of ${max} players${players >= max ? ' (full)' : ''}`);
+    parts.push(realmOpenedText(realm));
+    return parts.join('. ') + '.';
+};
 
 const realmOpenedText = (realm) => {
     const opened = formatLastOpened(realm.LastAccessedAt);
@@ -1555,5 +1477,77 @@ onMounted(async () => {
 .realm-keep-btn:disabled {
     opacity: 0.6;
     cursor: default;
+}
+
+/* Account page: realm list first */
+.realms-heading h2 {
+    margin: 0;
+}
+
+.realms-summary {
+    margin: 0.35rem 0 0;
+    font-size: 0.9rem;
+    color: var(--theme-text-secondary);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.realms-summary a {
+    color: var(--theme-accent);
+}
+
+.realm-group-title {
+    font-family: var(--theme-font-body, 'Inter', system-ui, sans-serif);
+    letter-spacing: 0;
+}
+
+.realm-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+}
+
+.realm-card-top .realm-name {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.realm-card .realm-description {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.realm-summary-line {
+    margin: 0.5rem 0 0;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--theme-text-secondary);
+}
+
+.realm-card .realm-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1rem;
+}
+
+.realm-card .realm-actions .action-btn {
+    flex: 1 1 7rem;
+    min-height: 44px;
+    text-decoration: none;
+    box-sizing: border-box;
+}
+
+.realms-section .section-header {
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    align-items: flex-start;
 }
 </style>
