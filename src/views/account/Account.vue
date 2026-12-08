@@ -125,10 +125,13 @@
                 </div>
             </div>
 
-            <!-- Realms Grid -->
-            <div v-if="filteredRealms.length" class="realms-grid">
+            <!-- Realms, grouped: the ones you run, then the ones you play in -->
+            <template v-if="filteredRealms.length">
+            <div v-for="group in realmGroups" :key="group.id" class="realm-group">
+            <h3 v-if="realmGroups.length > 1" class="realm-group-title">{{ group.title }}</h3>
+            <div class="realms-grid">
                 <div
-                    v-for="realm in filteredRealms"
+                    v-for="realm in group.realms"
                     :key="realm.RealmID"
                     class="realm-card"
                     :class="{
@@ -181,12 +184,26 @@
                             </div>
                             <div class="stat-item">
                                 <span class="material-symbols-outlined">calendar_month</span>
-                                <span>{{ formatDate(realm.CreatedAt) }}</span>
+                                <span>{{ realmOpenedText(realm) }}</span>
                             </div>
                             <div v-if="isRealmAtCapacity(realm)" class="stat-item capacity-warning">
                                 <span class="material-symbols-outlined">warning</span>
                                 <span>At capacity</span>
                             </div>
+                        </div>
+
+                        <!-- Unused free realms are removed after six months -->
+                        <div v-if="removalDateFor(realm)" class="realm-removal" role="status">
+                            <p class="realm-removal-text">Removed on {{ formatRemovalDate(removalDateFor(realm)) }} unless opened</p>
+                            <button
+                                v-if="!userStore.isImpersonating"
+                                type="button"
+                                class="realm-keep-btn"
+                                :disabled="keepingRealmId === realm.RealmID"
+                                @click="keepRealm(realm.RealmID)"
+                            >
+                                {{ keepingRealmId === realm.RealmID ? 'Saving...' : 'Keep this realm' }}
+                            </button>
                         </div>
                     </div>
 
@@ -216,17 +233,20 @@
                             Current Realm
                         </button>
 
-                        <div class="secondary-actions">
-                            <button class="action-btn secondary" title="Realm Settings">
-                                <span class="material-symbols-outlined">settings</span>
-                            </button>
-                            <button class="action-btn secondary" title="Share Realm">
-                                <span class="material-symbols-outlined">share</span>
-                            </button>
-                        </div>
+                        <button
+                            v-if="realm.UserActive !== false"
+                            type="button"
+                            class="action-btn manage"
+                            @click="manageRealm(realm.RealmID)"
+                        >
+                            <span class="material-symbols-outlined">settings</span>
+                            {{ isRealmOwner(realm) ? 'Manage' : 'Details' }}
+                        </button>
                     </div>
                 </div>
             </div>
+            </div>
+            </template>
 
             <!-- No Realms State -->
             <div v-else class="no-realms-state">
@@ -313,6 +333,8 @@ import { getActivePinia } from 'pinia';
 import { useAccountStore } from '@shared/stores/account';
 import { useRealmStore } from '@shared/stores/realm';
 import { useUserStore } from '@shared/stores/user';
+import { useRouter } from 'vue-router';
+import { realmRemovalDate, formatRemovalDate, formatLastOpened } from '@shared/utils/realmRemoval';
 
 const accountStore = useAccountStore();
 const realmStore = useRealmStore();
@@ -363,6 +385,9 @@ onMounted(async () => {
 // Realm switch dialog state
 const realmSwitchDialog = ref(null);
 const targetRealmId = ref(null);
+// Where to land after the switch reload; null reloads the current page.
+const afterSwitchPath = ref(null);
+const router = useRouter();
 const switchingRealm = ref(false);
 
 // Computed properties
@@ -407,7 +432,50 @@ const filteredRealms = computed(() => {
     });
 });
 
+// The realms you run come first, then the ones you play in.
+const realmGroups = computed(() => {
+    const run = filteredRealms.value.filter(realm => isRealmOwner(realm));
+    const play = filteredRealms.value.filter(realm => !isRealmOwner(realm));
+    return [
+        { id: 'run', title: 'Realms you run', realms: run },
+        { id: 'play', title: 'Realms you play in', realms: play }
+    ].filter(group => group.realms.length > 0);
+});
+
 // Methods
+
+const removalDateFor = (realm) => realmRemovalDate(realm);
+
+const realmOpenedText = (realm) => {
+    const opened = formatLastOpened(realm.LastAccessedAt);
+    return opened ? `Last opened ${opened}` : `Created ${formatDate(realm.CreatedAt)}`;
+};
+
+// "Keep this realm" records a visit, which cancels the pending removal.
+const keepingRealmId = ref(null);
+const keepRealm = async (realmId) => {
+    if (keepingRealmId.value) return;
+    keepingRealmId.value = realmId;
+    try {
+        await realmStore.stampVisit(realmId);
+    } catch (error) {
+        console.error('Failed to keep realm:', error);
+        alert('That did not save. Check your connection and try again.');
+    } finally {
+        keepingRealmId.value = null;
+    }
+};
+
+// Manage a realm. The management page works on the active realm, so a
+// different realm is switched to first (with the usual reload).
+const manageRealm = (realmId) => {
+    if (realmStore.activeRealmId === realmId) {
+        router.push('/account/active-realm');
+        return;
+    }
+    afterSwitchPath.value = '/account/active-realm';
+    activateRealm(realmId);
+};
 const formatDate = (dateString) => {
     if (!dateString) return 'Unknown';
     try {
@@ -489,6 +557,7 @@ const activateRealm = async (realmId) => {
 const closeRealmSwitchModal = () => {
     realmSwitchDialog.value?.close();
     targetRealmId.value = null;
+    afterSwitchPath.value = null;
     switchingRealm.value = false;
 };
 
@@ -504,8 +573,12 @@ const confirmRealmSwitch = async () => {
         // This avoids the UI flicker before reload
         await userStore.setPref('ActiveRealm', targetRealmId.value);
 
-        // Reload the page to ensure clean state
-        window.location.reload();
+        // Reload to ensure clean state, landing on the manage page when asked.
+        if (afterSwitchPath.value) {
+            window.location.assign(router.resolve({ path: afterSwitchPath.value }).href);
+        } else {
+            window.location.reload();
+        }
 
     } catch (error) {
         console.error('Error activating realm:', error);
@@ -1424,5 +1497,63 @@ onMounted(async () => {
   .switch-arrow {
     transform: rotate(90deg);
   }
+}
+
+/* Realm groups, manage button and removal notice */
+.realm-group + .realm-group {
+    margin-top: 1.5rem;
+}
+
+.realm-group-title {
+    margin: 0 0 0.75rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--theme-text-secondary);
+}
+
+.action-btn.manage {
+    background: transparent;
+    border: 1px solid var(--theme-accent-muted);
+    color: var(--theme-text-primary);
+}
+
+.action-btn.manage:hover {
+    border-color: var(--theme-accent);
+}
+
+.realm-removal {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-top: 0.75rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--theme-accent);
+    border-radius: 0.5rem;
+    background: rgba(255, 197, 129, 0.08);
+}
+
+.realm-removal-text {
+    margin: 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--theme-accent);
+}
+
+.realm-keep-btn {
+    min-height: 44px;
+    padding: 0.4rem 0.9rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--theme-accent);
+    background: transparent;
+    color: var(--theme-accent);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.realm-keep-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
 }
 </style>
