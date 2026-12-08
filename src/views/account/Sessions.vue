@@ -683,8 +683,10 @@ const statusLabel = (status) => {
   return labels[status] || status;
 };
 
-const canEditSession = (session) => {
-  return userStore.isDM || userStore.isOwner || session.CreatedBy === userStore.user?.UserID;
+const canEditSession = () => {
+  // Only the realm's owner or a Dungeon Master manages sessions. Having
+  // created one in the past does not count; the server enforces the same rule.
+  return userStore.isDM || userStore.isOwner;
 };
 
 const canDeleteSession = (session) => {
