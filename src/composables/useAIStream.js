@@ -49,8 +49,20 @@ export function useAIStream() {
 
     intentionalClose = false;
 
+    // The $connect authorizer verifies this ID token. Fetch a fresh one on every
+    // connect and reconnect so an expired token is never reused.
+    const token = await getAuthToken();
+    if (intentionalClose) {
+      // disconnect() happened while the token was loading.
+      return;
+    }
+    if (!token) {
+      console.warn('AI stream: not signed in, skipping connect');
+      return;
+    }
+
     try {
-      socket = new WebSocket(WEBSOCKET_URL);
+      socket = new WebSocket(`${WEBSOCKET_URL}?token=${encodeURIComponent(token)}`);
 
       socket.onopen = () => {
         isConnected.value = true;
