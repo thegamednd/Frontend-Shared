@@ -280,7 +280,12 @@
                     </div>
                   </div>
                   <div v-else class="benefit-not-applied">
-                    <div class="benefit-apply-row">
+                    <!-- The server refuses a benefit above the patron's pledge, so don't offer it -->
+                    <div v-if="benefit.PledgeCovers === false" class="pledge-notice">
+                      <span class="material-symbols-outlined">lock</span>
+                      <span>Your current Patreon pledge doesn't include this tier.</span>
+                    </div>
+                    <div v-else class="benefit-apply-row">
                       <select
                         v-model="selectedRealmForBenefit[benefit.BenefitID]"
                         class="realm-selector"
@@ -1847,6 +1852,22 @@ onMounted(async () => {
   border-radius: 0.5rem;
   color: #64b5f6;
   font-size: 0.85rem;
+}
+
+.pledge-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 1rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 0.5rem;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.85rem;
+}
+
+.pledge-notice .material-symbols-outlined {
+  font-size: 1.1rem;
 }
 
 .reload-notice .material-symbols-outlined {

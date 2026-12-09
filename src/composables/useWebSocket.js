@@ -34,9 +34,21 @@ export function useWebSocket() {
     currentCharacterId = characterId;
     messageHandler = onMessage;
 
+    // The $connect authorizer verifies this ID token. Fetch a fresh one on every
+    // connect and reconnect so an expired token is never reused.
+    const token = await getAuthToken();
+    if (currentCharacterId !== characterId) {
+      // disconnect() (or another connect) happened while the token was loading.
+      return;
+    }
+    if (!token) {
+      console.warn('WebSocket: not signed in, skipping connect');
+      return;
+    }
+
     try {
       console.log('WebSocket connecting to:', WEBSOCKET_URL);
-      socket.value = new WebSocket(WEBSOCKET_URL);
+      socket.value = new WebSocket(`${WEBSOCKET_URL}?token=${encodeURIComponent(token)}`);
 
       socket.value.onopen = () => {
         console.log('WebSocket connected');

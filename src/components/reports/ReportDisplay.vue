@@ -175,8 +175,9 @@ const hasEndDate = computed(() => {
 const canEdit = computed(() => {
   if (!report.value || !userStore.user) return false;
   
-  // User can edit if they're the author or have appropriate permissions
-  return report.value.Author === userStore.userSub || 
+  // The player who posted the report may edit it (the API records them as
+  // CreatedBy; Author is the character it is attributed to). Managers may edit any.
+  return (!!report.value.CreatedBy && report.value.CreatedBy === userStore.userSub) ||
          userStore.isAdministrator ||
          userStore.isDM ||
          userStore.isOwner;
