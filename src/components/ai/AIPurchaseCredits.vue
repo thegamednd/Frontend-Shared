@@ -1,20 +1,22 @@
 <template>
   <div class="purchase-credits">
-    <h3>Purchase Questions</h3>
+    <h3>Buy credits</h3>
+    <p class="pricing-note">
+      The more work an answer takes, the more credits it uses. Short questions take only a few. Long digs
+      through your reports take more, and so does the Enhanced model.
+    </p>
     <div class="credit-options">
-      <label v-for="option in questionOptions" :key="option.value">
-        <input type="radio" :value="option.value" v-model="selectedQuestions" name="questionAmount" />
-        {{ option.label }} ({{ option.value }} questions)
+      <label v-for="pack in AI_PACKS" :key="pack.credits">
+        <input type="radio" :value="pack" v-model="selectedPack" name="creditPack" />
+        <span class="pack-name">{{ pack.label }}<small>{{ formatCredits(pack.credits) }}</small></span>
+        <strong>${{ pack.price }}</strong>
       </label>
     </div>
-    <div v-if="selectedQuestions > 0" class="selected-summary">
-      <p>You have selected to purchase: <strong>{{ selectedQuestions }} questions</strong></p>
-      <p>Price: <strong>${{ price }} USD</strong></p>
+    <div v-if="selectedPack" class="selected-summary">
+      <p>{{ formatCredits(selectedPack.credits) }} for <strong>${{ selectedPack.price }} USD</strong></p>
       <div id="paypal-button-container"></div>
     </div>
-    <div v-else>
-      <p>Please select a question pack to purchase.</p>
-    </div>
+    <p v-else class="pack-hint">Pick a pack to pay with PayPal.</p>
     <button @click="$emit('close')" class="cancel-button">Cancel</button>
 
     <!-- Result Modal -->
@@ -33,21 +35,15 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick, onMounted } from 'vue';
+import { ref, shallowRef, watch, nextTick, onMounted } from 'vue';
 import { useAIStore } from '@shared/stores/ai';
+import { AI_PACKS, formatCredits } from '@shared/utils/aiCredits';
 
 const aiStore = useAIStore();
 
 const emit = defineEmits(['close']);
 
-const questionOptions = ref([
-  { label: 'Small Keg', value: 60 },
-  { label: 'Standard Keg', value: 150 },
-  { label: 'Large Keg', value: 300 },
-]);
-
-const selectedQuestions = ref(0);
-const price = ref('0.00');
+const selectedPack = shallowRef(null);
 const modalDialog = ref(null);
 
 const modal = ref({
@@ -73,32 +69,15 @@ function onDialogClose() {
   }
 }
 
-function calculatePrice(questions) {
-  // Must match API-AI payment.service.ts, which verifies the PayPal charge.
-  if (questions === 60) return '8.00';
-  if (questions === 150) return '19.00';
-  if (questions === 300) return '37.00';
-  return '0.00';
-}
-
-watch(selectedQuestions, (newVal) => {
-  if (newVal > 0) {
-    price.value = calculatePrice(newVal);
-    renderPayPalButton();
-  } else {
-    price.value = '0.00';
-    const container = document.getElementById('paypal-button-container');
-    if (container) container.innerHTML = '';
-  }
+watch(selectedPack, (pack) => {
+  if (pack) renderPayPalButton(pack);
 });
 
-function renderPayPalButton() {
-  if (typeof window.paypal === 'undefined' || !document.getElementById('paypal-button-container')) {
-    nextTick(renderPayPalButton);
-    return;
-  }
-
+async function renderPayPalButton(pack) {
+  await nextTick();
   const container = document.getElementById('paypal-button-container');
+  // Without PayPal yet, the script's onload draws the button.
+  if (!window.paypal || !container || selectedPack.value !== pack) return;
   container.innerHTML = '';
 
   window.paypal.Buttons({
@@ -106,10 +85,10 @@ function renderPayPalButton() {
       return actions.order.create({
         purchase_units: [
           {
-            description: `Purchase of ${selectedQuestions.value} questions for RealmForge AI`,
+            description: `${formatCredits(pack.credits)} for RealmForge AI`,
             amount: {
               currency_code: 'USD',
-              value: price.value,
+              value: pack.price,
             },
           },
         ],
@@ -117,15 +96,13 @@ function renderPayPalButton() {
     },
     onApprove: async function (data, actions) {
       return actions.order.capture().then(async function () {
-        const questionsPurchased = selectedQuestions.value;
-
         try {
-          const result = await aiStore.verifyPayment(data.orderID, questionsPurchased);
+          const result = await aiStore.verifyPayment(data.orderID, pack.credits);
 
           if (result.success) {
             showResultModal(
               'success',
-              `${result.creditsAdded} questions have been added to your account. You now have ${result.newTotal} questions available.`
+              `${formatCredits(result.creditsAdded)} added. You now have ${formatCredits(aiStore.credits)}.`
             );
           } else {
             showResultModal(
@@ -142,7 +119,7 @@ function renderPayPalButton() {
             data.orderID
           );
         }
-        selectedQuestions.value = 0;
+        selectedPack.value = null;
       });
     },
     onError: function (err) {
@@ -166,9 +143,7 @@ onMounted(() => {
       const script = document.createElement('script');
       script.src = `https://www.paypal.com/sdk/js?client-id=${clientId}&currency=USD`;
       script.onload = () => {
-        if (selectedQuestions.value > 0) {
-          renderPayPalButton();
-        }
+        if (selectedPack.value) renderPayPalButton(selectedPack.value);
       };
       document.head.appendChild(script);
     }
@@ -216,6 +191,21 @@ onMounted(() => {
   background: color-mix(in srgb, var(--theme-bg-surface) 90%, transparent);
   border-color: #556;
   border-left-color: var(--theme-accent);
+}
+
+.pricing-note {
+  margin: 0 0 20px;
+  line-height: 1.5;
+}
+
+.pack-name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.pack-name small {
+  color: #aaa;
 }
 
 .credit-options input[type='radio'] {
@@ -275,7 +265,7 @@ onMounted(() => {
   color: #fff;
 }
 
-.purchase-credits > div:last-of-type p {
+.pack-hint {
   text-align: center;
   color: #888;
   font-style: italic;

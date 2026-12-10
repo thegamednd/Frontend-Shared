@@ -92,6 +92,48 @@ describe('AIChat gossip', () => {
     });
 });
 
+describe('AIChat credits', () => {
+    it('shows what an answer used, live and in history', async () => {
+        const w = await setup();
+        w.vm.conversation.push({ question: 'Who rules?', answer: '' });
+        cbs.complete({ answer: 'Queen Mira.', creditsUsed: 4, creditsRemaining: 1 });
+        await flushPromises();
+        expect(w.find('.credits-used').text()).toBe('4 credits used');
+        expect(w.find('.credits-badge').text()).toContain('1');
+
+        apiClient.get.mockResolvedValue({ data: { conversation: { messages: [
+            { role: 'user', content: 'Old?' },
+            { role: 'assistant', content: 'From before usage-based credits.' },
+            { role: 'user', content: 'New?' },
+            { role: 'assistant', content: 'Yes.', creditsUsed: 1 },
+        ] } } });
+        await w.vm.handleLoadConversation('c1');
+        await flushPromises();
+        expect(w.findAll('.credits-used').map((n) => n.text())).toEqual(['1 credit used']);
+    });
+
+    it('offers a deeper read with its estimate', async () => {
+        const w = await setup();
+        w.vm.conversation.push({ question: 'Who rules?', answer: '' });
+        cbs.needMore({ conversationId: 'c1', prompt: 'Shall I read on?', estimatedCredits: 15 });
+        await flushPromises();
+        expect(w.find('.deep-search-prompt .confirm-btn').text()).toBe('Read on (about 15 credits)');
+        cbs.complete({ answer: 'Queen Mira.' });
+    });
+
+    it('stops questions below zero and starts again after a purchase', async () => {
+        const w = await setup();
+        store.credits = -12;
+        await flushPromises();
+        expect(w.text()).toContain('You are out of credits.');
+        expect(w.find('textarea').element.disabled).toBe(true);
+        store.credits = 438;
+        await flushPromises();
+        expect(w.text()).toContain('Welcome');
+        expect(w.find('textarea').element.disabled).toBe(false);
+    });
+});
+
 describe('AI store history', () => {
     it('history with two assistant messages renders two bubbles', async () => {
         const w = await setup();

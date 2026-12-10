@@ -30,7 +30,7 @@ export const useAIStore = defineStore('ai', {
             return AI_API_URL || import.meta.env.VITE_API_BASE_URL;
         },
 
-        async sendMessage(question, confirmed = false, connectionId = null) {
+        async sendMessage(question, connectionId = null) {
             if (!this.realmId) {
                 this.error = 'No active realm selected';
                 return null;
@@ -45,7 +45,6 @@ export const useAIStore = defineStore('ai', {
                     realmId: this.realmId,
                     modelTier: this.modelTier,
                     ...(this.activeConversationId && { conversationId: this.activeConversationId }),
-                    ...(confirmed && { confirmed: true }),
                     ...(connectionId && { connectionId }),
                 });
 
@@ -123,6 +122,7 @@ export const useAIStore = defineStore('ai', {
                         if (last && last.question && !last.answer && !last.hasAnswer) {
                             last.answer = format(msg.content);
                             last.hasAnswer = true;
+                            last.creditsUsed = msg.creditsUsed;
                         } else {
                             pairs.push({ answer: format(msg.content), hasAnswer: true });
                         }

@@ -4,13 +4,11 @@ import {
   DEFAULT_TIER,
   isValidTier,
   normalizeTier,
-  tierMultiplierLabel,
 } from './aiModelTiers.js';
 
 describe('aiModelTiers', () => {
-  it('lists two tiers with multipliers', () => {
+  it('lists two tiers', () => {
     expect(MODEL_TIERS.map((t) => t.value)).toEqual(['standard', 'enhanced']);
-    expect(MODEL_TIERS.map((t) => t.mult)).toEqual(['1×', '2×']);
   });
 
   it('defaults to standard', () => {
@@ -30,11 +28,5 @@ describe('aiModelTiers', () => {
     expect(normalizeTier('standard')).toBe('standard');
     expect(normalizeTier(undefined)).toBe('standard');
     expect(normalizeTier(null)).toBe('standard');
-  });
-
-  it('returns the multiplier label, falling back to 1×', () => {
-    expect(tierMultiplierLabel('enhanced')).toBe('2×');
-    expect(tierMultiplierLabel('premium')).toBe('2×'); // legacy pref shows Enhanced pricing
-    expect(tierMultiplierLabel('nope')).toBe('1×');
   });
 });
