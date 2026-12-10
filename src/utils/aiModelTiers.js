@@ -1,7 +1,7 @@
-// Lorekeeper LLM tiers — must stay in sync with API-AI model-pricing.ts.
+// Lorekeeper LLM tiers — must stay in sync with API-AI model-tiers.ts.
 export const MODEL_TIERS = [
-  { value: 'standard', label: 'Standard', mult: '1×' },
-  { value: 'enhanced', label: 'Enhanced', mult: '2×' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'enhanced', label: 'Enhanced' },
 ];
 
 export const DEFAULT_TIER = 'standard';
@@ -14,8 +14,4 @@ export function normalizeTier(value) {
 
 export function isValidTier(value) {
   return MODEL_TIERS.some((t) => t.value === value);
-}
-
-export function tierMultiplierLabel(value) {
-  return MODEL_TIERS.find((t) => t.value === normalizeTier(value))?.mult || '1×';
 }

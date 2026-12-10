@@ -43,15 +43,15 @@
           <span class="material-symbols-outlined">menu</span>
         </button>
         <h2>{{ aiName }}</h2>
-        <span class="questions-badge">
-          <span class="material-symbols-outlined">quiz</span>
-          {{ aiStore.credits }}
+        <span class="credits-badge" :title="`${formatCredits(aiStore.credits)} left`">
+          <span class="material-symbols-outlined">toll</span>
+          {{ aiStore.credits.toLocaleString('en-US') }}
         </span>
-        <label class="tier-select" :title="`Lorekeeper's mind for this chat (${tierMultLabel} credits per question)`">
+        <label class="tier-select" title="Enhanced thinks harder and uses more credits">
           <span class="material-symbols-outlined">auto_awesome</span>
           <select :value="aiStore.modelTier" @change="onModelTierChange" aria-label="Choose the Lorekeeper model">
             <option v-for="t in MODEL_TIERS" :key="t.value" :value="t.value">
-              {{ t.label }} · {{ t.mult }}
+              {{ t.label }}
             </option>
           </select>
         </label>
@@ -120,19 +120,11 @@
                   </div>
                 </div>
 
-                <div v-if="entry.requiresConfirmation" class="confirmation-actions">
-                  <button @click="confirmBroadQuery(index)" class="confirm-btn">Yes, proceed</button>
-                  <button @click="cancelBroadQuery(index)" class="cancel-btn">Cancel</button>
-                </div>
-
                 <div v-if="entry.needMoreCredits" class="deep-search-prompt">
                   <p class="deep-search-text">{{ entry.deepPrompt }}</p>
-                  <p v-if="entry.deepCappedByBalance" class="deep-search-note">
-                    The depth is limited to your remaining balance.
-                  </p>
                   <div class="confirmation-actions">
                     <button @click="continueDeepSearch(index)" class="confirm-btn">
-                      Continue ({{ entry.deepEstimatedCredits }} credits)
+                      Read on (about {{ formatCredits(entry.deepEstimatedCredits) }})
                     </button>
                     <button @click="stopDeepSearch(index)" class="cancel-btn">
                       Answer with what you have
@@ -145,6 +137,9 @@
                   {{ entry.deepProgress }}
                 </div>
               </div>
+              <span v-if="entry.creditsUsed !== undefined" class="credits-used">
+                {{ formatCredits(entry.creditsUsed) }} used
+              </span>
             </div>
           </div>
         </div>
@@ -185,7 +180,7 @@
         <textarea
           v-model="question"
           :disabled="aiStore.credits <= 0 || aiStore.isLoading"
-          :placeholder="aiStore.credits <= 0 ? 'No questions remaining...' : `Ask ${aiName} something...`"
+          :placeholder="aiStore.credits <= 0 ? 'Out of credits...' : `Ask ${aiName} something...`"
           @keydown.enter.exact.prevent="submitQuestion"
           @keydown.shift.enter="addNewline"
           @input="autoResize"
@@ -211,7 +206,8 @@ import { useRealmStore } from '@shared/stores/realm';
 import { useAccountStore } from '@shared/stores/account';
 import { useAIStream } from '@shared/composables/useAIStream';
 import { sanitizeAIHtml } from '@shared/utils/sanitizeAIHtml';
-import { MODEL_TIERS, tierMultiplierLabel } from '@shared/utils/aiModelTiers';
+import { MODEL_TIERS } from '@shared/utils/aiModelTiers';
+import { formatCredits } from '@shared/utils/aiCredits';
 
 const aiStore = useAIStore();
 const realmStore = useRealmStore();
@@ -233,7 +229,8 @@ const aiName = computed(() => {
   return realmStore.activeRealm?.AIConfig?.Name || 'Lorekeeper';
 });
 
-const tierMultLabel = computed(() => tierMultiplierLabel(aiStore.modelTier));
+const WELCOME = 'Welcome, what shall we discuss today?';
+const outOfCredits = computed(() => `You are out of credits. Buy more to ask ${aiName.value} a question.`);
 
 async function onModelTierChange(event) {
   const value = event.target.value;
@@ -245,11 +242,7 @@ async function onModelTierChange(event) {
 }
 
 function initWelcomeMessage() {
-  if (aiStore.credits <= 0) {
-    conversation.value = [{ answer: `You have no questions remaining to ask ${aiName.value}!` }];
-  } else {
-    conversation.value = [{ answer: 'Welcome, what shall we discuss today?' }];
-  }
+  conversation.value = [{ answer: aiStore.credits <= 0 ? outOfCredits.value : WELCOME }];
 }
 
 onMounted(async () => {
@@ -304,14 +297,13 @@ onMounted(async () => {
       const lastEntry = conversation.value[conversation.value.length - 1];
       if (lastEntry.question && !lastEntry.answer) {
         lastEntry.answer = answer;
+        lastEntry.creditsUsed = message.creditsUsed;
       }
     }
     if (message.creditsRemaining !== undefined) {
       aiStore.credits = message.creditsRemaining;
     }
-    // The deep-search charge is applied in the worker after the streaming
-    // response is set up, so message.creditsRemaining can predate it. Reconcile
-    // the authoritative balance from the server so the badge is correct.
+    // The message has only the total. Refresh how it splits between realm and user.
     aiStore.getCredits();
     streamingText.value = '';
     toolIndicator.value = '';
@@ -349,7 +341,6 @@ onMounted(async () => {
       lastEntry.deepPrompt = message.prompt;
       lastEntry.deepEstimatedCredits = message.estimatedCredits;
       lastEntry.deepReportsRemaining = message.reportsRemaining;
-      lastEntry.deepCappedByBalance = message.cappedByBalance;
       lastEntry.deepConversationId = message.conversationId || aiStore.activeConversationId;
     }
     scrollToBottom();
@@ -461,7 +452,7 @@ async function submitQuestion() {
   conversation.value.push({ question: currentQuestion, answer: '' });
   scrollToBottom();
 
-  const data = await aiStore.sendMessage(currentQuestion, false, connectionId.value);
+  const data = await aiStore.sendMessage(currentQuestion, connectionId.value);
 
   if (!data) {
     conversation.value[conversation.value.length - 1].answer =
@@ -470,16 +461,6 @@ async function submitQuestion() {
     return;
   }
 
-  // Handle broad query confirmation
-  if (data.requiresConfirmation) {
-    const msg = `This search will be more thorough and will use ${data.estimatedCredits} question credits. Shall I proceed?`;
-    conversation.value[conversation.value.length - 1].answer = msg;
-    conversation.value[conversation.value.length - 1].requiresConfirmation = true;
-    conversation.value[conversation.value.length - 1].pendingQuestion = currentQuestion;
-    scrollToBottom();
-    return;
-  }
-
   // Streaming path: backend accepted, answer will arrive via WebSocket
   if (data.status === 'streaming') {
     startStreaming();
@@ -490,44 +471,10 @@ async function submitQuestion() {
   }
 
   const formattedAnswer = data.answer?.replace(/\n/g, '<br />') || '';
-  conversation.value[conversation.value.length - 1].answer = formattedAnswer;
+  const lastEntry = conversation.value[conversation.value.length - 1];
+  lastEntry.answer = formattedAnswer;
+  lastEntry.creditsUsed = data.creditsUsed;
   scrollToBottom();
-}
-
-async function confirmBroadQuery(index) {
-  const entry = conversation.value[index];
-  const pendingQuestion = entry.pendingQuestion;
-  entry.requiresConfirmation = false;
-  entry.answer = '';
-
-  const data = await aiStore.sendMessage(pendingQuestion, true, connectionId.value);
-
-  if (!data) {
-    conversation.value[index].answer =
-      "Hmmmm... my thoughts are clouded. Try again shortly.";
-    scrollToBottom();
-    return;
-  }
-
-  // Streaming path: backend accepted, answer will arrive via WebSocket
-  if (data.status === 'streaming') {
-    startStreaming();
-    streamingText.value = '';
-    toolIndicator.value = '';
-    startFallbackTimer(data.conversationId);
-    return;
-  }
-
-  const formattedAnswer = data.answer?.replace(/\n/g, '<br />') || '';
-  conversation.value[index].answer = formattedAnswer;
-  scrollToBottom();
-}
-
-function cancelBroadQuery(index) {
-  const entry = conversation.value[index];
-  entry.requiresConfirmation = false;
-  entry.answer = "Very well, I shall hold off on that inquiry.";
-  delete entry.pendingQuestion;
 }
 
 async function continueDeepSearch(index) {
@@ -593,9 +540,9 @@ function openProposal(proposalId) {
 
 watch(() => aiStore.credits, (newCredits) => {
   if (newCredits <= 0 && conversation.value.length === 1 && !conversation.value[0].question) {
-    conversation.value[0] = { answer: `You have no questions remaining to ask ${aiName.value}!` };
-  } else if (newCredits > 0 && conversation.value[0]?.answer?.includes('no questions remaining')) {
-    conversation.value[0] = { answer: 'Welcome, what shall we discuss today?' };
+    conversation.value[0] = { answer: outOfCredits.value };
+  } else if (newCredits > 0 && conversation.value[0]?.answer === outOfCredits.value) {
+    conversation.value[0] = { answer: WELCOME };
   }
 });
 
@@ -776,7 +723,7 @@ watch(conversation, () => {
   flex-shrink: 1;
 }
 
-.questions-badge {
+.credits-badge {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -788,7 +735,7 @@ watch(conversation, () => {
   font-size: 0.85em;
 }
 
-.questions-badge .material-symbols-outlined {
+.credits-badge .material-symbols-outlined {
   font-size: 16px;
 }
 
@@ -991,6 +938,12 @@ watch(conversation, () => {
   color: #81d4fa;
 }
 
+.credits-used {
+  margin: 4px 0 0 4px;
+  color: #999;
+  font-size: 0.75em;
+}
+
 /* Confirmation Actions */
 .confirmation-actions {
   display: flex;
@@ -1156,13 +1109,6 @@ watch(conversation, () => {
   margin: 0 0 8px 0;
   color: var(--theme-text-primary);
   line-height: 1.4;
-}
-
-.deep-search-note {
-  margin: 0 0 10px 0;
-  font-size: 0.85em;
-  color: #b0a080;
-  font-style: italic;
 }
 
 .deep-search-prompt .confirmation-actions {
@@ -1400,7 +1346,7 @@ watch(conversation, () => {
     padding: 6px 10px;
   }
 
-  .questions-badge {
+  .credits-badge {
     padding: 4px 8px;
     font-size: 0.8em;
   }
@@ -1428,10 +1374,16 @@ watch(conversation, () => {
 
   .tier-select {
     padding: 3px 5px 3px 7px;
+    flex-shrink: 0;
+  }
+
+  /* Room for the whole tier name. */
+  .tier-select .material-symbols-outlined {
+    display: none;
   }
 
   .tier-select select {
-    max-width: 60px;
+    max-width: 84px;
   }
 
   .messages-area {
