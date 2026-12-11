@@ -1,10 +1,14 @@
-import { ref, onUnmounted } from 'vue';
+import { onScopeDispose, ref } from 'vue';
+import { steadyInterval } from '@shared/utils/steadyInterval';
 
 /**
  * Composable for recording audio from the microphone.
  * Captures chunks every 30s using MediaRecorder timeslice.
+ * @param {Object} [opts]
+ * @param {import('vue').Ref<boolean>} [opts.ignoreLevel] - while true, silence
+ *   detection skips the mic level (our own chimes must not count as sound)
  */
-export function useAudioRecorder() {
+export function useAudioRecorder({ ignoreLevel } = {}) {
     const isRecording = ref(false);
     const isPaused = ref(false);
     const isSilent = ref(false);
@@ -14,7 +18,7 @@ export function useAudioRecorder() {
 
     let mediaRecorder = null;
     let stream = null;
-    let durationInterval = null;
+    let durationInterval = null; // stops the timer when called
     let chunkCallback = null;
     let accumulatedTime = 0;
     let startTime = 0;
@@ -23,7 +27,7 @@ export function useAudioRecorder() {
     let audioContext = null;
     let analyserNode = null;
     let audioSource = null;
-    let silenceCheckInterval = null;
+    let silenceCheckInterval = null; // stops the check when called
     let silenceStartTime = null;
     const SILENCE_THRESHOLD = 0.01;
     const SILENCE_DURATION_MS = 30000;
@@ -78,7 +82,7 @@ export function useAudioRecorder() {
             // Track duration with pause/resume support
             accumulatedTime = 0;
             startTime = Date.now();
-            durationInterval = setInterval(() => {
+            durationInterval = steadyInterval(() => {
                 duration.value = Math.floor(accumulatedTime + (Date.now() - startTime) / 1000);
             }, 1000);
         } catch (err) {
@@ -107,7 +111,7 @@ export function useAudioRecorder() {
             silenceStartTime = null;
             isSilent.value = false;
 
-            silenceCheckInterval = setInterval(() => {
+            silenceCheckInterval = steadyInterval(() => {
                 analyserNode.getByteTimeDomainData(dataArray);
                 let sum = 0;
                 for (let i = 0; i < dataArray.length; i++) {
@@ -116,6 +120,7 @@ export function useAudioRecorder() {
                 }
                 const rms = Math.sqrt(sum / dataArray.length);
                 audioLevel.value = Math.min(1, rms * 5);
+                if (ignoreLevel?.value) return;
 
                 if (rms < SILENCE_THRESHOLD) {
                     if (!silenceStartTime) silenceStartTime = Date.now();
@@ -134,7 +139,7 @@ export function useAudioRecorder() {
 
     function stopSilenceDetection() {
         if (silenceCheckInterval) {
-            clearInterval(silenceCheckInterval);
+            silenceCheckInterval();
             silenceCheckInterval = null;
         }
         if (audioSource) {
@@ -180,11 +185,12 @@ export function useAudioRecorder() {
         mediaRecorder.pause();
         accumulatedTime = duration.value;
         if (durationInterval) {
-            clearInterval(durationInterval);
+            durationInterval();
             durationInterval = null;
         }
         isPaused.value = true;
         stopSilenceDetection();
+        audioLevel.value = 0;
     }
 
     function resumeRecording() {
@@ -192,7 +198,7 @@ export function useAudioRecorder() {
         mediaRecorder.resume();
         startTime = Date.now();
         startSilenceDetection();
-        durationInterval = setInterval(() => {
+        durationInterval = steadyInterval(() => {
             duration.value = Math.floor(accumulatedTime + (Date.now() - startTime) / 1000);
         }, 1000);
         isPaused.value = false;
@@ -233,7 +239,7 @@ export function useAudioRecorder() {
         }
 
         if (durationInterval) {
-            clearInterval(durationInterval);
+            durationInterval();
             durationInterval = null;
         }
 
@@ -243,8 +249,14 @@ export function useAudioRecorder() {
         audioLevel.value = 0;
     }
 
-    // Cleanup on unmount
-    onUnmounted(() => {
+    /** Hand over what has been recorded since the last chunk, and keep going. */
+    function flush() {
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+            mediaRecorder.requestData();
+        }
+    }
+
+    onScopeDispose(() => {
         stopRecording();
     });
 
@@ -261,6 +273,7 @@ export function useAudioRecorder() {
         resumeRecording,
         switchMicrophone,
         resetSilenceDetection,
+        flush,
         onChunkReady,
     };
 }

@@ -14,22 +14,28 @@
 
         <div v-else class="scribeContent">
 
-            <!-- Wallet Bar -->
-            <div v-if="scribeStore.walletBalance !== null" class="creditBar">
-                <span>{{ features.scribeName }} Wallet: <strong>{{ formatWalletBalance() }}</strong></span>
-                <button class="btn-small" @click="showAddFundsModal = true">Add Funds</button>
+            <!-- Credit Bar -->
+            <div v-if="scribeStore.creditBalance !== null" class="creditBar">
+                <span>Your credits: <strong>{{ scribeStore.creditBalance.toLocaleString('en-US') }}</strong></span>
+                <button class="btn-small" @click="showPurchaseModal = true">Buy credits</button>
             </div>
 
             <!-- IDLE STATE -->
             <div v-if="state === 'idle'" class="idlePanel">
                 <div class="startSection">
                     <p>Record a game session, and {{ features.scribeName }} will transcribe and chronicle your adventures.</p>
+                    <p v-if="shortToStart" class="errorText">
+                        You need at least {{ formatCredits(MIN_CREDITS_TO_START) }} to record or upload a session,
+                        and you have {{ scribeStore.creditBalance.toLocaleString('en-US') }}.
+                    </p>
+                    <p class="recordingNote">{{ KEEP_AWAKE }}</p>
+                    <p v-if="problem" class="errorText" role="alert">{{ problem }}</p>
                     <div class="startButtons">
-                        <button class="btn-primary" @click="beginSession">
+                        <button class="btn-primary" :disabled="shortToStart" @click="beginSession">
                             <span class="material-symbols-outlined">mic</span>
                             Start Session
                         </button>
-                        <button class="btn-secondary" @click="fileInput?.click()">
+                        <button class="btn-secondary" :disabled="shortToStart" @click="fileInput?.click()">
                             <span class="material-symbols-outlined">upload_file</span>
                             Upload Recording
                         </button>
@@ -97,7 +103,7 @@
                             {{ formatDuration(session.audioDurationSeconds) }}
                         </span>
                         <span v-if="showSessionCost(session)" class="sessionCost">
-                            ~{{ getSessionCost(session) }}
+                            ~{{ formatCredits(estimateCredits(session)) }}
                         </span>
                         <span v-if="session.inferredMeta?.summary" class="sessionSummary">
                             {{ session.inferredMeta.summary }}
@@ -108,7 +114,7 @@
 
             <!-- RECORDING STATE -->
             <div v-if="state === 'recording'" class="recordingPanel">
-                <div v-if="recorder.isPaused.value" class="pausedIndicator">
+                <div v-if="recording.view.isPaused" class="pausedIndicator">
                     <span class="material-symbols-outlined pausedIcon">pause_circle</span>
                     Paused
                 </div>
@@ -116,34 +122,63 @@
                     <span class="recordingDot"></span>
                     Recording
                 </div>
-                <div class="audioMeter">
-                    <div class="audioMeterFill" :style="{ width: (recorder.audioLevel.value * 100) + '%' }"></div>
+                <div v-if="recording.isHere" class="audioMeter">
+                    <div class="audioMeterFill" :style="{ width: (recording.level * 100) + '%' }"></div>
                 </div>
-                <div class="timer">{{ formatDuration(recorder.duration.value) }}</div>
+                <div class="timer">{{ formatDuration(recording.view.duration) }}</div>
                 <div class="chunkStatus">
-                    Chunks uploaded: {{ chunksUploaded }}
-                    <span v-if="scribeStore.uploading" class="uploadingIndicator">uploading...</span>
+                    Chunks uploaded: {{ recording.view.chunksUploaded }}
+                    <span v-if="recording.view.isUploading" class="uploadingIndicator">uploading...</span>
                 </div>
                 <div v-if="availableMics.length > 1" class="currentMic">
                     <span class="material-symbols-outlined">mic</span>
                     <span class="currentMicLabel">{{ currentMicLabel }}</span>
                     <button class="btn-small" @click="openSwitchMicDialog">Switch</button>
                 </div>
+                <p class="recordingNote">
+                    {{ recording.isHere
+                        ? 'You can use the rest of the site while this records. Keep this browser tab open, because closing it ends the recording.'
+                        : 'This is being recorded in another browser tab. Keep that tab open, because closing it ends the recording.' }}
+                </p>
+                <p class="recordingNote">{{ KEEP_AWAKE }}</p>
                 <div class="recordingActions">
-                    <button v-if="!recorder.isPaused.value" class="btn-secondary" @click="pauseSession">
+                    <button v-if="!recording.view.isPaused" class="btn-secondary" :disabled="recording.view.isEnding" @click="recording.pause()">
                         <span class="material-symbols-outlined">pause</span>
                         Pause
                     </button>
-                    <button v-else class="btn-primary" @click="resumeSession">
+                    <button v-else class="btn-primary" :disabled="recording.view.isEnding" @click="recording.resume()">
                         <span class="material-symbols-outlined">play_arrow</span>
                         Resume
                     </button>
-                    <button class="btn-danger" @click="endSession">
+                    <button class="btn-danger" :disabled="recording.view.isEnding" @click="endSession">
+                        <span class="material-symbols-outlined">stop</span>
+                        {{ recording.view.isEnding ? 'Saving...' : 'End Session' }}
+                    </button>
+                </div>
+                <p v-if="recording.view.error" class="errorText">{{ recording.view.error }}</p>
+            </div>
+
+            <!-- A session left open by a recording that is no longer running -->
+            <div v-if="state === 'interrupted'" class="recordingPanel">
+                <div class="pausedIndicator">
+                    <span class="material-symbols-outlined pausedIcon">mic_off</span>
+                    Recording stopped
+                </div>
+                <p>
+                    This session was never ended, and nothing in this browser is recording it. End it to keep the
+                    audio that was saved. If someone is still recording it on another device, leave it alone.
+                </p>
+                <p v-if="problem" class="errorText" role="alert">{{ problem }}</p>
+                <div class="recordingActions">
+                    <button class="btn-primary" @click="backToIdle">
+                        <span class="material-symbols-outlined">arrow_back</span>
+                        Back to Sessions
+                    </button>
+                    <button class="btn-danger" @click="endInterrupted">
                         <span class="material-symbols-outlined">stop</span>
                         End Session
                     </button>
                 </div>
-                <p v-if="recorder.error.value" class="errorText">{{ recorder.error.value }}</p>
             </div>
 
             <!-- UPLOADING STATE -->
@@ -166,29 +201,25 @@
                 </div>
                 <p v-if="scribeStore.currentSession?.audioDurationSeconds">
                     Audio duration: {{ formatDuration(scribeStore.currentSession.audioDurationSeconds) }}
-                    — Estimated cost: <strong>{{ currentSessionCost }}</strong>
                 </p>
-                <p v-else>{{ scribeStore.currentSession?.chunkCount || 0 }} audio chunk(s) ready for processing.
-                    — Estimated cost: <strong>{{ currentSessionCost }}</strong>
-                </p>
+                <p v-else>{{ scribeStore.currentSession?.chunkCount || 0 }} audio chunk(s) ready for processing.</p>
 
                 <div class="costEstimate">
-                    <p>
-                        <span v-if="scribeStore.walletBalance !== null">
-                            Balance: {{ formatWalletBalance() }}
-                        </span>
+                    <p v-if="scribeStore.currentSession?.creditDeducted">This session is already paid for.</p>
+                    <p v-else>
+                        This should cost you
+                        <strong>about {{ formatCredits(estimateCredits(scribeStore.currentSession)) }}</strong>,
+                        charged when the report is ready.
                     </p>
-                    <p v-if="insufficientFunds" class="errorText">
-                        Insufficient funds.
-                        <button class="btn-small" @click="showAddFundsModal = true">Add Funds</button>
-                    </p>
+                    <p v-if="shortToProcess" class="errorText">{{ shortToProcess }}</p>
+                    <p v-else-if="scribeStore.error" class="errorText" role="alert">{{ scribeStore.error }}</p>
                 </div>
 
                 <div class="uploadedActions">
                     <button
                         class="btn-primary"
                         @click="handleProcessSession"
-                        :disabled="insufficientFunds"
+                        :disabled="!!shortToProcess"
                     >
                         <span class="material-symbols-outlined">play_arrow</span>
                         Process Recording
@@ -235,6 +266,11 @@
             <!-- REVIEW STATE -->
             <div v-if="state === 'review'" class="reviewPanel">
                 <h3>Review &amp; Publish</h3>
+                <p v-if="scribeStore.currentSession?.error" class="errorText">{{ scribeStore.currentSession.error }}</p>
+                <p v-if="scribeStore.error" class="errorText" role="alert">{{ scribeStore.error }}</p>
+                <p v-if="scribeStore.currentSession?.creditsCharged" class="recordingNote">
+                    This session has cost {{ formatCredits(scribeStore.currentSession.creditsCharged) }}.
+                </p>
                 <div class="reviewStage">
                     <div class="reviewForm">
                         <label>
@@ -349,45 +385,39 @@
                 <h3>Processing Failed</h3>
                 <p class="errorText">{{ scribeStore.currentSession?.error || 'An unknown error occurred.' }}</p>
                 <p v-if="scribeStore.currentSession?.creditDeducted" class="costNote">
-                    Funds were already charged. Retry is free.
+                    This session is already paid for, so trying again is free.
                 </p>
-                <button class="btn-primary" @click="handleProcessSession">
+                <p v-else>
+                    You were not charged. Trying again should cost you about
+                    {{ formatCredits(estimateCredits(scribeStore.currentSession)) }}, charged when the report is ready.
+                </p>
+                <p v-if="shortToProcess" class="errorText">{{ shortToProcess }}</p>
+                <p v-else-if="scribeStore.error" class="errorText" role="alert">{{ scribeStore.error }}</p>
+                <button class="btn-primary" :disabled="!!shortToProcess" @click="handleProcessSession">
                     <span class="material-symbols-outlined">refresh</span>
                     Retry Processing
                 </button>
                 <button class="btn-primary" @click="backToIdle"><span class="material-symbols-outlined">arrow_back</span> Back to Sessions</button>
             </div>
 
-            <!-- Add Funds Modal -->
-            <div v-if="showAddFundsModal" class="purchaseOverlay" @click.self="closeAddFundsModal">
-                <ScribeAddFunds @close="closeAddFundsModal" />
+            <!-- Buy Credits Modal -->
+            <div v-if="showPurchaseModal" class="purchaseOverlay" @click.self="closePurchaseModal">
+                <AIPurchaseCredits @close="closePurchaseModal" />
             </div>
 
             <!-- Mic Selection / Start Recording Dialog -->
-            <dialog ref="micDialogRef" class="mic-modal" @close="onMicDialogClose">
+            <dialog ref="micDialogRef" class="mic-modal">
                 <div class="mic-modal-header">
                     <h4>{{ micDialogMode === 'switch' ? 'Switch Microphone' : 'Start Recording' }}</h4>
                     <button class="btn-close" @click="micDialogRef?.close()">&times;</button>
                 </div>
                 <div class="mic-modal-body">
-                    <div v-if="micDialogMode === 'start'" class="duration-section">
-                        <label class="duration-label">
-                            Recording length: <strong>{{ formatHm(recordingDurationMinutes) }}</strong>
-                        </label>
-                        <input
-                            type="range"
-                            min="30"
-                            max="240"
-                            step="15"
-                            v-model.number="recordingDurationMinutes"
-                            class="duration-slider"
-                        />
-                        <div class="duration-scale">
-                            <span>30m</span>
-                            <span>2h</span>
-                            <span>4h</span>
-                        </div>
-                        <p class="duration-hint">When this elapses, you'll be prompted to extend or stop. If you do not respond the recording will stop automatically.</p>
+                    <div v-if="micDialogMode === 'start'">
+                        <DurationSlider v-model="checkMinutes" label="Recording length" />
+                        <p class="duration-hint">
+                            After this long you'll be asked whether to carry on. If nobody answers within
+                            10 minutes, the recording ends and is saved.
+                        </p>
                     </div>
                     <div v-if="availableMics.length > 1" class="mic-section">
                         <p v-if="micDialogMode === 'start'" class="mic-section-label">Microphone</p>
@@ -411,143 +441,6 @@
                     <button class="btn-primary" @click="confirmMicSelection">
                         <span class="material-symbols-outlined">mic</span>
                         {{ micDialogMode === 'switch' ? 'Switch Mic' : 'Start Recording' }}
-                    </button>
-                </div>
-            </dialog>
-
-            <!-- Extend Recording Dialog -->
-            <dialog ref="extendDialogRef" class="guard-modal extend-modal" @close="onExtendDialogClose">
-                <div class="guard-modal-header">
-                    <h4>Recording Time Reached</h4>
-                </div>
-                <div class="guard-modal-body">
-                    <p>
-                        You've been recording for <strong>{{ formatHm(lastChosenDurationMinutes) }}</strong>.
-                        Extend or stop?
-                    </p>
-                    <div class="duration-section">
-                        <label class="duration-label">
-                            Extend by: <strong>{{ formatHm(extendDurationMinutes) }}</strong>
-                        </label>
-                        <input
-                            type="range"
-                            min="30"
-                            max="240"
-                            step="15"
-                            v-model.number="extendDurationMinutes"
-                            class="duration-slider"
-                        />
-                        <div class="duration-scale">
-                            <span>30m</span>
-                            <span>2h</span>
-                            <span>4h</span>
-                        </div>
-                    </div>
-                    <p class="extend-grace">
-                        Recording will stop automatically in
-                        <strong>{{ formatMss(extendGraceRemaining) }}</strong> if you don't respond.
-                    </p>
-                </div>
-                <div class="guard-modal-actions">
-                    <button class="btn-danger" @click="stopFromExtendDialog">
-                        <span class="material-symbols-outlined">stop</span>
-                        Stop Recording
-                    </button>
-                    <button class="btn-primary" @click="confirmExtend">
-                        <span class="material-symbols-outlined">schedule</span>
-                        Extend
-                    </button>
-                </div>
-            </dialog>
-
-            <!-- Activity Check Dialog -->
-            <dialog ref="activityDialogRef" class="guard-modal">
-                <div class="guard-modal-header">
-                    <h4>Session Check</h4>
-                </div>
-                <div class="guard-modal-body">
-                    <p>Your recording session is still running. Is it still in progress?</p>
-                </div>
-                <div class="guard-modal-actions">
-                    <button class="btn-danger" @click="guard.handleEndFromDialog()">
-                        <span class="material-symbols-outlined">stop</span>
-                        End Session
-                    </button>
-                    <button class="btn-primary" @click="guard.handleKeepRecording()">
-                        <span class="material-symbols-outlined">schedule</span>
-                        Alert in 1 Hour
-                    </button>
-                </div>
-            </dialog>
-
-            <!-- Pause Check Dialog -->
-            <dialog ref="pauseDialogRef" class="guard-modal">
-                <div class="guard-modal-header">
-                    <h4>Session Paused</h4>
-                </div>
-                <div class="guard-modal-body">
-                    <p>Your session has been paused. Would you like to continue recording?</p>
-                </div>
-                <div class="guard-modal-actions">
-                    <button class="btn-primary" @click="handleResumeFromPauseDialog">
-                        <span class="material-symbols-outlined">play_arrow</span>
-                        Continue Recording
-                    </button>
-                    <button class="btn-secondary" @click="guard.handleSnoozePause()">
-                        <span class="material-symbols-outlined">snooze</span>
-                        Snooze 15 Minutes
-                    </button>
-                </div>
-            </dialog>
-
-            <!-- Silence Detection Dialog -->
-            <dialog ref="silenceDialogRef" class="guard-modal">
-                <div class="guard-modal-header">
-                    <h4>No Audio Detected</h4>
-                </div>
-                <div class="guard-modal-body">
-                    <p>No sound has been detected for 30 seconds. Your microphone may not be working.</p>
-                    <p class="silence-hint">Select a different microphone or dismiss this alert.</p>
-                    <div class="silence-mic-list">
-                        <label
-                            v-for="(mic, index) in availableMics"
-                            :key="mic.deviceId"
-                            class="mic-option"
-                        >
-                            <input
-                                type="radio"
-                                name="silenceMic"
-                                :value="mic.deviceId"
-                                v-model="selectedMicId"
-                            />
-                            {{ mic.label || `Microphone ${index + 1}` }}
-                        </label>
-                    </div>
-                </div>
-                <div class="guard-modal-actions">
-                    <button class="btn-primary" @click="handleSilenceSwitchMic">
-                        <span class="material-symbols-outlined">mic</span>
-                        Switch Mic
-                    </button>
-                    <button class="btn-secondary" @click="handleSilenceDismiss">
-                        <span class="material-symbols-outlined">close</span>
-                        Dismiss
-                    </button>
-                </div>
-            </dialog>
-
-            <!-- Silence Auto-Paused Dialog -->
-            <dialog ref="silencePausedDialogRef" class="guard-modal">
-                <div class="guard-modal-header">
-                    <h4>Recording Paused</h4>
-                </div>
-                <div class="guard-modal-body">
-                    <p>Your session has been automatically paused because no audio was detected.</p>
-                </div>
-                <div class="guard-modal-actions guard-modal-actions-single">
-                    <button class="btn-primary" @click="handleSilencePausedResume">
-                        <span class="material-symbols-outlined">play_arrow</span>
-                        Resume Recording
                     </button>
                 </div>
             </dialog>
@@ -603,43 +496,36 @@ import { useScribeStore } from '@shared/stores/scribe';
 import { useCharacterStore } from '@shared/stores/character';
 import { useRealmStore } from '@shared/stores/realm';
 import { useDateStore } from '@shared/stores/date';
-import { useAudioRecorder } from '@shared/composables/useAudioRecorder';
-
-const emits = defineEmits(['set-room']);
-import { useSessionGuard } from '@shared/composables/useSessionGuard';
-import { estimateCost, estimateCostFromChunks, estimateRegenerateCost, formatCost } from '@shared/utils/scribeCost';
+import { useRecordingStore } from '@shared/stores/recording';
+import {
+    creditsNeeded,
+    estimateCredits,
+    estimateRegenerateCredits,
+    MIN_CREDITS_TO_START,
+} from '@shared/utils/scribeCost';
+import { formatCredits } from '@shared/utils/aiCredits';
+import { formatDuration, loadCheckMinutes, saveCheckMinutes } from '@shared/utils/sessionLength';
 import VueMultiselect from 'vue-multiselect';
 import 'vue-multiselect/dist/vue-multiselect.css';
 import InlineEditor from '@shared/components/cms/InlineEditor.vue';
-import ScribeAddFunds from '@shared/components/scribe/ScribeAddFunds.vue';
+import DurationSlider from '@shared/components/scribe/DurationSlider.vue';
+import AIPurchaseCredits from '@shared/components/ai/AIPurchaseCredits.vue';
 import { downloadSessionAudio } from '@shared/utils/audioDownloader';
+
+const emits = defineEmits(['set-room']);
+
+const KEEP_AWAKE = 'Keep this device awake while you record. If it locks or goes to sleep, the recording stops.';
 
 const userStore = useUserStore();
 const scribeStore = useScribeStore();
 const characterStore = useCharacterStore();
 const realmStore = useRealmStore();
 const dateStore = useDateStore();
-const recorder = useAudioRecorder();
+const recording = useRecordingStore();
 
-const activityDialogRef = ref(null);
-const pauseDialogRef = ref(null);
-const silenceDialogRef = ref(null);
-const silencePausedDialogRef = ref(null);
-
-const guard = useSessionGuard({
-    isRecording: recorder.isRecording,
-    isPaused: recorder.isPaused,
-    isSilent: recorder.isSilent,
-    duration: recorder.duration,
-    onEndSession: () => endSession(),
-    onPauseSession: () => pauseSession(),
-    getSessionId: () => scribeStore.currentSession?.sessionId,
-});
-
-const chunksUploaded = ref(0);
 const fileInput = ref(null);
 const isUploading = ref(false);
-const showAddFundsModal = ref(false);
+const showPurchaseModal = ref(false);
 const isDownloading = ref(false);
 const isPreparing = ref(false);
 const prepareEstimate = ref(0);
@@ -655,29 +541,7 @@ const availableMics = ref([]);
 const selectedMicId = ref(localStorage.getItem('preferredMicId') || '');
 const micDialogMode = ref('start'); // 'start' | 'switch'
 
-// --- Recording duration / extend prompt ---
-const DURATION_MIN = 30;
-const DURATION_MAX = 240;
-const DURATION_DEFAULT = 120;
-const EXTEND_GRACE_SECONDS = 120;
-
-function loadSavedDurationMinutes() {
-    const saved = parseInt(localStorage.getItem('preferredScribeDurationMinutes') || '', 10);
-    if (Number.isFinite(saved) && saved >= DURATION_MIN && saved <= DURATION_MAX) {
-        return saved;
-    }
-    return DURATION_DEFAULT;
-}
-
-const recordingDurationMinutes = ref(loadSavedDurationMinutes());
-const extendDurationMinutes = ref(loadSavedDurationMinutes());
-const lastChosenDurationMinutes = ref(loadSavedDurationMinutes());
-const extendDialogRef = ref(null);
-const extendGraceRemaining = ref(EXTEND_GRACE_SECONDS);
-const recordingTargetSeconds = ref(0); // total target across extensions; 0 = no target
-let extendGraceTimer = null;
-let extendGraceInterval = null;
-let extendDialogOpen = false;
+const checkMinutes = ref(loadCheckMinutes());
 
 const currentMicLabel = computed(() => {
     if (!selectedMicId.value || !availableMics.value.length) return '';
@@ -686,7 +550,6 @@ const currentMicLabel = computed(() => {
 });
 let sessionPollInterval = null;
 let listPollInterval = null;
-let pendingUpload = null;
 
 const reportData = ref({
     author: null,
@@ -716,10 +579,12 @@ const state = computed(() => {
     if (isUploading.value) return 'uploading';
 
     const session = scribeStore.currentSession;
+    const live = recording.view;
+    if (live && (!session || session.sessionId === live.sessionId)) return 'recording';
     if (!session) return 'idle';
 
     switch (session.status) {
-        case 'recording': return 'recording';
+        case 'recording': return 'interrupted';
         case 'uploaded': return 'uploaded';
         case 'processing':
         case 'transcribing':
@@ -732,45 +597,54 @@ const state = computed(() => {
     }
 });
 
-const currentSessionCost = computed(() => {
-    const session = scribeStore.currentSession;
-    if (!session) return formatCost(0);
-    if (session.audioDurationSeconds) {
-        return formatCost(estimateCost(session.audioDurationSeconds));
-    }
-    return formatCost(estimateCostFromChunks(session.chunkCount || 0));
-});
+/** Why the last recording or upload did not work. */
+const problem = computed(() => recording.error || scribeStore.error);
 
-const insufficientFunds = computed(() => {
-    if (scribeStore.walletBalance === null) return false;
+// A balance that has not loaded blocks nothing here; the server checks again.
+const isShort = (needed) => scribeStore.creditBalance !== null && scribeStore.creditBalance < needed;
+
+const shortToStart = computed(() => isShort(MIN_CREDITS_TO_START));
+
+const shortToProcess = computed(() => {
     const session = scribeStore.currentSession;
-    if (!session || session.creditDeducted) return false;
-    const cost = session.audioDurationSeconds
-        ? estimateCost(session.audioDurationSeconds)
-        : estimateCostFromChunks(session.chunkCount || 0);
-    return scribeStore.walletBalance < cost;
+    if (!session || session.creditDeducted) return '';
+    const needed = creditsNeeded(session);
+    return isShort(needed)
+        ? `You need at least ${formatCredits(needed)} to process this recording, and you have ${scribeStore.creditBalance.toLocaleString('en-US')}.`
+        : '';
 });
 
 function handleDeviceChange() {
-    if (recorder.isRecording.value) {
-        refreshMicList();
-    }
+    if (recording.view) refreshMicList();
 }
+
+// Come back to a running recording with the microphones known, so one can be picked
+watch(() => Boolean(recording.view), (live) => {
+    if (live) refreshMicList();
+}, { immediate: true });
+
+// A recording this page was showing has ended, perhaps from another page or tab
+watch(() => recording.view?.sessionId, async (now, before) => {
+    if (now || !before) return;
+    const session = scribeStore.currentSession;
+    if (!session || session.sessionId === before) {
+        await scribeStore.getSession(before).catch(() => {});
+    }
+});
 
 onMounted(async () => {
     emits('set-room', 'lorekeeper');
-    navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange);
+    navigator.mediaDevices?.addEventListener('devicechange', handleDeviceChange);
     await Promise.all([
         scribeStore.listSessions(),
-        scribeStore.getWallet().catch(() => {}),
+        scribeStore.getCredits().catch(() => {}),
     ]);
 });
 
 onUnmounted(() => {
     stopSessionPolling();
     stopListPolling();
-    clearExtendGrace();
-    navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange);
+    navigator.mediaDevices?.removeEventListener('devicechange', handleDeviceChange);
 });
 
 // Poll a single session when user is viewing the processing spinner
@@ -783,6 +657,8 @@ watch(state, (newState) => {
 
     if (newState === 'review') {
         populateReviewForm();
+        // The report has just been charged for
+        scribeStore.getCredits().catch(() => {});
     }
 });
 
@@ -885,8 +761,9 @@ function populateReviewForm() {
 }
 
 async function beginSession() {
+    recording.primeAlerts();
     micDialogMode.value = 'start';
-    recordingDurationMinutes.value = loadSavedDurationMinutes();
+    checkMinutes.value = loadCheckMinutes();
     try {
         // Request temporary permission so enumerateDevices returns labels
         const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -908,26 +785,26 @@ async function beginSession() {
         micDialogRef.value?.showModal();
     } catch (err) {
         console.error('Failed to start session:', err);
+        scribeStore.error = 'The microphone could not be opened. Allow this site to use it, then try again.';
     }
 }
 
 async function confirmMicSelection() {
+    recording.primeAlerts();
     micDialogRef.value?.close();
     if (selectedMicId.value) {
         localStorage.setItem('preferredMicId', selectedMicId.value);
     }
     if (micDialogMode.value === 'switch') {
-        try {
-            await recorder.switchMicrophone(selectedMicId.value);
-        } catch (err) {
-            console.error('Failed to switch microphone:', err);
-        }
-    } else {
-        const minutes = recordingDurationMinutes.value;
-        localStorage.setItem('preferredScribeDurationMinutes', String(minutes));
-        lastChosenDurationMinutes.value = minutes;
-        recordingTargetSeconds.value = minutes * 60;
-        await startRecordingWithMic(selectedMicId.value);
+        recording.switchMic(selectedMicId.value);
+        return;
+    }
+    saveCheckMinutes(checkMinutes.value);
+    try {
+        await recording.start({ deviceId: selectedMicId.value, checkMinutes: checkMinutes.value });
+    } catch (err) {
+        console.error('Failed to start recording:', err);
+        await refreshIfShort(err);
     }
 }
 
@@ -941,218 +818,41 @@ async function openSwitchMicDialog() {
     micDialogRef.value?.showModal();
 }
 
-function onMicDialogClose() {
-    // No-op; cancel simply closes without starting
-}
-
-async function startRecordingWithMic(deviceId) {
-    try {
-        chunksUploaded.value = 0;
-        const userName = userStore.fullName || userStore.firstName || userStore.user?.username || 'Unknown';
-        const session = await scribeStore.startSession(userName);
-
-        recorder.onChunkReady((blob, chunkIndex) => {
-            const uploadPromise = scribeStore.uploadChunk(session.sessionId, chunkIndex, blob)
-                .then(() => { chunksUploaded.value = chunkIndex + 1; })
-                .catch(err => { console.error('Failed to upload chunk:', err); });
-            pendingUpload = uploadPromise;
-        });
-
-        await recorder.startRecording(deviceId);
-    } catch (err) {
-        console.error('Failed to start recording:', err);
-    }
-}
-
 async function endSession() {
-    clearExtendGrace();
-    closeExtendDialog();
-    recordingTargetSeconds.value = 0;
-
-    const sessionId = scribeStore.currentSession?.sessionId;
-
-    // stopRecording resolves after the final dataavailable event fires,
-    // which triggers the chunk upload via onChunkReady callback.
-    await recorder.stopRecording();
-
-    // Wait for any in-flight chunk upload to complete before ending the session.
-    if (pendingUpload) {
-        await pendingUpload;
-    }
-
-    if (sessionId) {
-        const duration = recorder.duration.value;
-        await scribeStore.endSession(sessionId, duration > 0 ? { audioDurationSeconds: duration } : undefined);
-        await scribeStore.getSession(sessionId);
-    }
-}
-
-// --- Recording duration / extend prompt handlers ---
-
-function playExtendAlertSound() {
     try {
-        const ctx = new AudioContext();
-        const gain = ctx.createGain();
-        gain.gain.value = 0.3;
-        gain.connect(ctx.destination);
-
-        const osc1 = ctx.createOscillator();
-        osc1.frequency.value = 660;
-        osc1.type = 'sine';
-        osc1.connect(gain);
-        osc1.start(ctx.currentTime);
-        osc1.stop(ctx.currentTime + 0.2);
-
-        const osc2 = ctx.createOscillator();
-        osc2.frequency.value = 880;
-        osc2.type = 'sine';
-        osc2.connect(gain);
-        osc2.start(ctx.currentTime + 0.35);
-        osc2.stop(ctx.currentTime + 0.55);
-
-        osc2.onended = () => ctx.close();
-    } catch {
-        // Web Audio not available — silently skip
+        await recording.end();
+    } catch (err) {
+        console.error('Failed to end session:', err);
     }
 }
 
-function openExtendDialog() {
-    if (extendDialogOpen) return;
-    extendDialogOpen = true;
-    extendDurationMinutes.value = loadSavedDurationMinutes();
-    extendGraceRemaining.value = EXTEND_GRACE_SECONDS;
-    playExtendAlertSound();
-    extendDialogRef.value?.showModal();
-    extendGraceInterval = setInterval(() => {
-        if (extendGraceRemaining.value > 0) {
-            extendGraceRemaining.value -= 1;
-        }
-    }, 1000);
-    extendGraceTimer = setTimeout(() => {
-        // No response — auto-stop the session
-        closeExtendDialog();
-        endSession();
-    }, EXTEND_GRACE_SECONDS * 1000);
-}
-
-function clearExtendGrace() {
-    if (extendGraceTimer) {
-        clearTimeout(extendGraceTimer);
-        extendGraceTimer = null;
-    }
-    if (extendGraceInterval) {
-        clearInterval(extendGraceInterval);
-        extendGraceInterval = null;
+async function endInterrupted() {
+    const sessionId = scribeStore.currentSession?.sessionId;
+    try {
+        await scribeStore.endSession(sessionId);
+        await scribeStore.getSession(sessionId);
+    } catch (err) {
+        console.error('Failed to end session:', err);
     }
 }
 
-function closeExtendDialog() {
-    clearExtendGrace();
-    if (extendDialogOpen) {
-        extendDialogRef.value?.close();
-        extendDialogOpen = false;
-    }
-}
-
-function onExtendDialogClose() {
-    // Native close (e.g. Esc key) — treat as "no response" path
-    if (extendDialogOpen) {
-        extendDialogOpen = false;
-        clearExtendGrace();
-    }
-}
-
-function confirmExtend() {
-    const minutes = extendDurationMinutes.value;
-    localStorage.setItem('preferredScribeDurationMinutes', String(minutes));
-    lastChosenDurationMinutes.value = minutes;
-    recordingTargetSeconds.value = recorder.duration.value + minutes * 60;
-    closeExtendDialog();
-}
-
-function stopFromExtendDialog() {
-    closeExtendDialog();
-    endSession();
-}
-
-// Watch recorded duration; when target is reached, prompt to extend.
-watch(() => recorder.duration.value, (current) => {
-    if (extendDialogOpen) return;
-    if (recordingTargetSeconds.value <= 0) return;
-    if (current >= recordingTargetSeconds.value) {
-        openExtendDialog();
-    }
-});
-
-function pauseSession() {
-    recorder.pauseRecording();
-}
-
-function resumeSession() {
-    recorder.resumeRecording();
-}
-
-function handleResumeFromPauseDialog() {
-    guard.handleResumeFromPause();
-    resumeSession();
+// 402: too few credits. The balance on the page was out of date, so fetch it and the page explains.
+async function refreshIfShort(err) {
+    if (err.response?.status === 402) await scribeStore.getCredits().catch(() => {});
 }
 
 async function refreshMicList() {
     try {
         const devices = await navigator.mediaDevices.enumerateDevices();
         availableMics.value = devices.filter(d => d.kind === 'audioinput');
+        selectedMicId.value ||= availableMics.value[0]?.deviceId || '';
     } catch {
         // Keep existing list
     }
 }
 
-async function handleSilenceSwitchMic() {
-    if (!selectedMicId.value) return;
-    try {
-        localStorage.setItem('preferredMicId', selectedMicId.value);
-        await recorder.switchMicrophone(selectedMicId.value);
-        guard.handleSilenceDismiss();
-    } catch (err) {
-        console.error('Failed to switch microphone:', err);
-    }
-}
-
-function handleSilenceDismiss() {
-    guard.handleSilenceDismiss();
-    recorder.resetSilenceDetection();
-}
-
-function handleSilencePausedResume() {
-    guard.handleSilencePausedResume();
-    resumeSession();
-}
-
-// Open/close guard dialogs via showModal/close
-watch(() => guard.showActivityDialog.value, (show) => {
-    if (show) activityDialogRef.value?.showModal();
-    else activityDialogRef.value?.close();
-});
-
-watch(() => guard.showPauseDialog.value, (show) => {
-    if (show) pauseDialogRef.value?.showModal();
-    else pauseDialogRef.value?.close();
-});
-
-watch(() => guard.showSilenceDialog.value, async (show) => {
-    if (show) {
-        await refreshMicList();
-        silenceDialogRef.value?.showModal();
-    } else {
-        silenceDialogRef.value?.close();
-    }
-});
-
-watch(() => guard.showSilencePausedDialog.value, (show) => {
-    if (show) silencePausedDialogRef.value?.showModal();
-    else silencePausedDialogRef.value?.close();
-});
-
 async function openSession(session) {
+    scribeStore.error = null;
     await scribeStore.getSession(session.sessionId);
 }
 
@@ -1162,29 +862,23 @@ async function regenerateReport() {
     const session = scribeStore.currentSession;
     if (!session?.sessionId) return;
 
-    const durationSeconds = session.audioDurationSeconds || (session.chunkCount || 0) * 30;
-    const cost = estimateRegenerateCost(durationSeconds);
-    const balance = scribeStore.walletBalance ?? 0;
-
-    if (balance < cost) {
-        alert(`Insufficient balance. Regeneration costs ${formatCost(cost)} but your balance is ${formatCost(balance)}.`);
+    const needed = estimateRegenerateCredits(session);
+    if (isShort(needed)) {
+        alert(`Writing the report again needs about ${formatCredits(needed)}, and you have ${scribeStore.creditBalance.toLocaleString('en-US')}.`);
         return;
     }
 
-    if (!confirm(`Regenerating the report will cost ${formatCost(cost)}. Your balance is ${formatCost(balance)}.\n\nProceed?`)) {
+    if (!confirm(`Writing the report again should cost you about ${formatCredits(needed)}, charged when it is ready. It replaces the report you have now.\n\nGo ahead?`)) {
         return;
     }
 
+    scribeStore.error = null;
     isRegenerating.value = true;
     try {
         await scribeStore.regenerateReport(session.sessionId);
-        await scribeStore.getWallet().catch(() => {});
-        startSessionPolling(session.sessionId);
     } catch (err) {
         console.error('Failed to regenerate report:', err);
-        if (err.response?.status === 402) {
-            alert(`Insufficient balance. Required: ${formatCost(err.response.data.cost)}, available: ${formatCost(err.response.data.balance)}.`);
-        }
+        await refreshIfShort(err);
     } finally {
         isRegenerating.value = false;
     }
@@ -1251,16 +945,12 @@ async function handleProcessSession() {
     const sessionId = scribeStore.currentSession?.sessionId;
     if (!sessionId) return;
 
+    scribeStore.error = null;
     try {
         await scribeStore.processSession(sessionId);
     } catch (err) {
-        // Handle 402 Insufficient Funds
-        if (err.response?.status === 402) {
-            await scribeStore.getWallet().catch(() => {});
-            scribeStore.error = 'Insufficient funds to process this recording.';
-        } else {
-            console.error('Failed to trigger processing:', err);
-        }
+        console.error('Failed to trigger processing:', err);
+        await refreshIfShort(err);
     }
 }
 
@@ -1340,6 +1030,7 @@ async function handleFileSelected(event) {
         await scribeStore.uploadRecording(userName, file);
     } catch (err) {
         console.error('Failed to upload recording:', err);
+        await refreshIfShort(err);
     } finally {
         isUploading.value = false;
     }
@@ -1356,25 +1047,13 @@ function backToIdle() {
     scribeStore.listSessions();
 }
 
-function closeAddFundsModal() {
-    showAddFundsModal.value = false;
-    scribeStore.getWallet().catch(() => {});
-}
-
-function formatWalletBalance() {
-    const balance = scribeStore.walletBalance ?? 0;
-    return `$${balance.toFixed(2)} USD`;
+function closePurchaseModal() {
+    showPurchaseModal.value = false;
+    scribeStore.getCredits().catch(() => {});
 }
 
 function showSessionCost(session) {
     return (session.status === 'uploaded' || session.status === 'failed') && !session.creditDeducted;
-}
-
-function getSessionCost(session) {
-    if (session.audioDurationSeconds) {
-        return formatCost(estimateCost(session.audioDurationSeconds));
-    }
-    return formatCost(estimateCostFromChunks(session.chunkCount || 0));
 }
 
 function formatDate(isoString) {
@@ -1383,29 +1062,10 @@ function formatDate(isoString) {
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function formatDuration(seconds) {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = seconds % 60;
-    const parts = [];
-    if (h > 0) parts.push(String(h).padStart(2, '0'));
-    parts.push(String(m).padStart(2, '0'));
-    parts.push(String(s).padStart(2, '0'));
-    return parts.join(':');
-}
-
 function formatMss(totalSeconds) {
     const m = Math.floor(totalSeconds / 60);
     const s = totalSeconds % 60;
     return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function formatHm(totalMinutes) {
-    const h = Math.floor(totalMinutes / 60);
-    const m = totalMinutes % 60;
-    if (h === 0) return `${m}m`;
-    if (m === 0) return `${h}h`;
-    return `${h}h ${m}m`;
 }
 </script>
 
@@ -1458,7 +1118,7 @@ function formatHm(totalMinutes) {
     padding: 2em;
 }
 
-.startSection p {
+.startSection p:not(.recordingNote) {
     margin-bottom: 1.5em;
     font-size: 1.1em;
 }
@@ -1497,8 +1157,13 @@ function formatHm(totalMinutes) {
     margin-top: 1em;
 }
 
-.btn-secondary:hover {
+.btn-secondary:hover:not(:disabled) {
     background: #242e4a;
+}
+
+.btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .btn-danger {
@@ -1676,6 +1341,15 @@ function formatHm(totalMinutes) {
     font-family: monospace;
     color: gold;
     margin: 0.5em 0;
+}
+
+.recordingNote {
+    max-width: 34em;
+    margin: 0 auto 1em;
+    font-size: 0.9em;
+    line-height: 1.4;
+    color: color-mix(in srgb, bisque 75%, transparent);
+    text-align: center;
 }
 
 .chunkStatus {
@@ -1875,7 +1549,8 @@ function formatHm(totalMinutes) {
     align-items: center;
 }
 
-.startButtons .btn-secondary {
+.startButtons .btn-secondary,
+.recordingActions .btn-secondary {
     margin-top: 0;
     padding: 0.8em 1.5em;
     display: inline-flex;
@@ -1995,7 +1670,7 @@ details.tipsSection[open] .tipsSummary {
     font-family: monospace;
 }
 
-/* Add Funds Modal Overlay */
+/* Buy Credits Modal Overlay */
 .purchaseOverlay {
     position: fixed;
     top: 0;
@@ -2083,67 +1758,13 @@ details.tipsSection[open] .tipsSummary {
 
 .mic-modal-actions {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(9.5em, 100%), 1fr));
     gap: 1rem;
     padding: 1rem 1.2rem;
 }
 
 .mic-modal-actions .btn-primary {
     justify-content: center;
-}
-
-/* Recording duration slider (start dialog + extend dialog) */
-.duration-section {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4em;
-    padding: 0.6em 0.2em 0.4em;
-}
-
-.duration-label {
-    font-size: 0.95rem;
-    color: bisque;
-}
-
-.duration-label strong {
-    color: gold;
-    font-weight: 700;
-    margin-left: 0.3em;
-}
-
-.duration-slider {
-    width: 100%;
-    accent-color: gold;
-    cursor: pointer;
-}
-
-.duration-scale {
-    position: relative;
-    height: 1em;
-    font-size: 0.75rem;
-    color: color-mix(in srgb, bisque 60%, transparent);
-    font-family: 'Cinzel', serif;
-    letter-spacing: 0.05em;
-    margin-top: -0.2em;
-}
-
-.duration-scale span {
-    position: absolute;
-    white-space: nowrap;
-}
-
-.duration-scale span:nth-child(1) {
-    left: 0;
-}
-
-/* 2h = 120 min, scale = 30..240 → (120-30)/(240-30) ≈ 42.86% */
-.duration-scale span:nth-child(2) {
-    left: 42.86%;
-    transform: translateX(-50%);
-}
-
-.duration-scale span:nth-child(3) {
-    right: 0;
 }
 
 .duration-hint {
@@ -2168,25 +1789,6 @@ details.tipsSection[open] .tipsSummary {
     letter-spacing: 0.08em;
     color: color-mix(in srgb, gold 80%, transparent);
     text-transform: uppercase;
-}
-
-/* Extend Recording Dialog */
-.extend-modal .duration-section {
-    padding: 0.6em 0;
-}
-
-.extend-grace {
-    margin: 0.4em 0 0 0;
-    font-size: 0.85rem;
-    color: color-mix(in srgb, bisque 75%, transparent);
-    font-style: italic;
-    text-align: center;
-}
-
-.extend-grace strong {
-    color: gold;
-    font-style: normal;
-    font-variant-numeric: tabular-nums;
 }
 
 /* Delete Confirmation Dialog */
@@ -2326,84 +1928,6 @@ details.tipsSection[open] .tipsSummary {
 .pausedIcon {
     font-size: 1.2em;
     color: var(--theme-accent);
-}
-
-/* Guard Dialogs (Activity Check / Pause Check) */
-.guard-modal[open] {
-    display: flex;
-    flex-direction: column;
-    background-color: var(--theme-bg-surface);
-    color: var(--theme-accent);
-    border-radius: 8px;
-    padding: 0;
-    max-width: 420px;
-    width: 80%;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(212, 175, 55, 0.4);
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    right: auto;
-    bottom: auto;
-    transform: translate(-50%, -50%);
-    margin: 0;
-}
-
-.guard-modal::backdrop {
-    background: rgba(0, 0, 0, 0.7);
-}
-
-.guard-modal-header {
-    background-color: #4c1f33;
-    padding: 0.4rem 1.2rem;
-    border-bottom: 1px solid rgba(212, 175, 55, 0.4);
-    border-radius: 8px 8px 0 0;
-}
-
-.guard-modal-header h4 {
-    margin: 0;
-    color: gold;
-    font-size: 1.1rem;
-}
-
-.guard-modal-body {
-    padding: 1.2rem;
-}
-
-.guard-modal-body p {
-    margin: 0;
-    color: bisque;
-}
-
-.guard-modal-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-    padding: 1rem 1.2rem;
-}
-
-.guard-modal-actions .btn-primary,
-.guard-modal-actions .btn-danger,
-.guard-modal-actions .btn-secondary {
-    justify-content: center;
-}
-
-.guard-modal-actions-single {
-    grid-template-columns: 1fr;
-}
-
-/* Silence dialog extras */
-.silence-hint {
-    margin-top: 0.8em;
-    font-size: 0.9em;
-    color: #aaa;
-}
-
-.silence-mic-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5em;
-    margin-top: 0.8em;
 }
 
 /* Switch Mic indicator */

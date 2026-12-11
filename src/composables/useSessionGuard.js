@@ -1,16 +1,30 @@
-import { ref, watch, onUnmounted } from 'vue';
+import { onScopeDispose, ref, watch } from 'vue';
 import { useUserStore } from '@shared/stores/user';
 
 const SESSIONS_BASE_URL = import.meta.env.VITE_SESSIONS_API_BASE_URL || import.meta.env.VITE_API_BASE_URL;
 
-const ACTIVITY_CHECK_MS = 2 * 60 * 60 * 1000;   // 2 hours
-const ACTIVITY_SNOOZE_MS = 1 * 60 * 60 * 1000;   // 1 hour
 const ACTIVITY_AUTO_END_MS = 10 * 60 * 1000;      // 10 minutes
 const PAUSE_CHECK_MS = 15 * 60 * 1000;            // 15 minutes
 const PAUSE_AUTO_END_MS = 1 * 60 * 60 * 1000;     // 1 hour
-const SOUND_INTERVAL_MS = 15 * 1000;               // 15 seconds
-const SILENCE_SOUND_MS = 10 * 1000;                 // 10 seconds
+const ALERT_TICK_MS = 15 * 1000;                   // voice, then chime 15s later, voice again at 30s
 const SILENCE_AUTO_PAUSE_MS = 2 * 60 * 1000;        // 2 minutes
+const CHIME_HOLD_MS = 600;                          // chime length
+const ALERT_TAIL_MS = 1000;                         // room echo after an alert stops
+const CLIP_FALLBACK_MS = 8000;                      // used if a clip's duration isn't known yet
+
+// Spoken alerts (Polly neural voice "Brian")
+const ALERT_CLIPS = {
+    // "The Lorekeeper is still recording. Is your session still going?"
+    activity: new URL('../assets/audio/scribe/session-check.mp3', import.meta.url).href,
+    // "You paused the recording 15 minutes ago. Continue recording, or snooze this reminder."
+    pause: new URL('../assets/audio/scribe/still-paused.mp3', import.meta.url).href,
+    // "The Lorekeeper hasn't heard anything for 30 seconds. Please check your microphone."
+    silence: new URL('../assets/audio/scribe/no-audio.mp3', import.meta.url).href,
+    // "The Lorekeeper has paused recording, because it couldn't hear anything."
+    silencePaused: new URL('../assets/audio/scribe/auto-paused.mp3', import.meta.url).href,
+    // "Okay, I hear you now."
+    heardAgain: new URL('../assets/audio/scribe/heard-again.mp3', import.meta.url).href,
+};
 
 /**
  * Session guard: activity checks, pause idle detection, and tab close protection.
@@ -22,14 +36,27 @@ const SILENCE_AUTO_PAUSE_MS = 2 * 60 * 1000;        // 2 minutes
  * @param {Function} opts.onEndSession - called to end the session
  * @param {Function} opts.onPauseSession - called to pause the session
  * @param {Function} opts.getSessionId - returns current session ID
+ * @param {Function} [opts.onBeforeLeave] - called as the browser asks whether
+ *   to leave, which is the last chance to save
+ * @param {import('vue').Ref<boolean>} [opts.alertPlaying] - set true while an
+ *   alert is audible, so the recorder can ignore its own speakers
  */
-export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onEndSession, onPauseSession, getSessionId }) {
+export function useSessionGuard({
+    isRecording,
+    isPaused,
+    isSilent,
+    duration,
+    onEndSession,
+    onPauseSession,
+    getSessionId,
+    onBeforeLeave = () => {},
+    alertPlaying = ref(false),
+}) {
     const showActivityDialog = ref(false);
     const showPauseDialog = ref(false);
     const showSilenceDialog = ref(false);
     const showSilencePausedDialog = ref(false);
 
-    let activityTimer = null;
     let activityAutoEnd = null;
     let pauseTimer = null;
     let pauseAutoEnd = null;
@@ -37,13 +64,11 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
     let soundInterval = null;
     let titleInterval = null;
     let originalTitle = '';
-    let cachedToken = null;
-
-    // Cache the auth token whenever the guard starts so pagehide can use it synchronously
-    async function cacheToken() {
-        const userStore = useUserStore();
-        cachedToken = await userStore.getValidToken();
-    }
+    let alertQuietTimer = null;
+    let alertQuietAt = 0;
+    let currentClip = null;
+    let silenceSpoken = false; // the no-audio warning was actually heard
+    const clips = {};
 
     // --- Alert sound via Web Audio API ---
     function playAlertSound() {
@@ -76,16 +101,115 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
         }
     }
 
-    function startSoundLoop(intervalMs = SOUND_INTERVAL_MS) {
-        stopSoundLoop();
-        playAlertSound();
-        soundInterval = setInterval(playAlertSound, intervalMs);
+    // --- Spoken alerts ---
+    function getClip(key) {
+        if (!clips[key]) {
+            const audio = new Audio(ALERT_CLIPS[key]);
+            audio.preload = 'auto';
+            clips[key] = audio;
+        }
+        return clips[key];
     }
 
-    function stopSoundLoop() {
+    /**
+     * Load the clips and play each one muted for an instant. Call this from a
+     * click handler: iOS only lets audio play later if it was started during a
+     * user gesture.
+     */
+    function primeAlerts() {
+        for (const key of Object.keys(ALERT_CLIPS)) {
+            const audio = getClip(key);
+            audio.muted = true;
+            try {
+                audio
+                    .play()
+                    .then(() => {
+                        audio.pause();
+                        audio.currentTime = 0;
+                    })
+                    .catch(() => {})
+                    .finally(() => {
+                        audio.muted = false;
+                    });
+            } catch {
+                audio.muted = false;
+            }
+        }
+    }
+
+    // Keep alertPlaying true until ms from now (never shortens an existing hold)
+    function holdAlertPlaying(ms) {
+        const until = Date.now() + ms;
+        if (until <= alertQuietAt) return;
+        alertQuietAt = until;
+        alertPlaying.value = true;
+        clearTimeout(alertQuietTimer);
+        alertQuietTimer = setTimeout(() => {
+            alertPlaying.value = false;
+            alertQuietAt = 0;
+        }, ms);
+    }
+
+    function playChime() {
+        holdAlertPlaying(CHIME_HOLD_MS + ALERT_TAIL_MS);
+        playAlertSound();
+    }
+
+    function playClip(key) {
+        const audio = getClip(key);
+        stopClip();
+        currentClip = audio;
+        audio.currentTime = 0;
+        const seconds = Number.isFinite(audio.duration) ? audio.duration : 0;
+        holdAlertPlaying(
+            (seconds ? seconds * 1000 : CLIP_FALLBACK_MS) + ALERT_TAIL_MS
+        );
+        try {
+            const result = audio.play();
+            if (result?.then) {
+                result.then(
+                    () => {
+                        if (key === 'silence') silenceSpoken = true;
+                    },
+                    () => playChime()
+                );
+            } else if (key === 'silence') {
+                silenceSpoken = true;
+            }
+        } catch {
+            playChime();
+        }
+    }
+
+    function stopClip() {
+        if (currentClip) {
+            currentClip.pause();
+            currentClip = null;
+        }
+    }
+
+    // Speak now, chime after 15s, speak again at 30s, and so on
+    function startAlertLoop(key) {
+        stopAlertLoop();
+        let speakNext = false;
+        playClip(key);
+        soundInterval = setInterval(() => {
+            if (speakNext) playClip(key);
+            else playChime();
+            speakNext = !speakNext;
+        }, ALERT_TICK_MS);
+    }
+
+    function stopAlertLoop() {
         if (soundInterval) {
             clearInterval(soundInterval);
             soundInterval = null;
+        }
+        if (currentClip) {
+            stopClip();
+            // Clip cut short: only the echo tail is left to ignore
+            alertQuietAt = 0;
+            holdAlertPlaying(ALERT_TAIL_MS);
         }
     }
 
@@ -109,44 +233,46 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
     }
 
     // --- Show dialog helpers ---
-    function showDialog(dialogRef, soundIntervalMs) {
+    function showDialog(dialogRef, clipKey) {
         dialogRef.value = true;
         window.focus();
-        startSoundLoop(soundIntervalMs);
+        startAlertLoop(clipKey);
         startTitleFlash();
     }
 
     function dismissDialog(dialogRef) {
         dialogRef.value = false;
-        stopSoundLoop();
+        stopAlertLoop();
         stopTitleFlash();
     }
 
     // --- Activity check ---
-    function startActivityTimer(delay = ACTIVITY_CHECK_MS) {
-        clearTimeout(activityTimer);
-        activityTimer = setTimeout(() => {
-            showDialog(showActivityDialog);
-            // Auto-end after 10 minutes if ignored
-            activityAutoEnd = setTimeout(() => {
-                dismissDialog(showActivityDialog);
-                onEndSession();
-            }, ACTIVITY_AUTO_END_MS);
-        }, delay);
+    // Goes by the recorder's own timer, so time spent paused does not count.
+    let checkAfterMinutes = 0;
+    let checkAtSeconds = Infinity;
+
+    /** How many minutes to record before checking in. Call before recording starts. */
+    function setCheckAfter(minutes) {
+        checkAfterMinutes = minutes;
     }
 
-    function stopActivityTimer() {
-        clearTimeout(activityTimer);
-        activityTimer = null;
+    function showActivityCheck() {
+        showDialog(showActivityDialog, 'activity');
+        // Auto-end after 10 minutes if ignored
+        activityAutoEnd = setTimeout(handleEndFromDialog, ACTIVITY_AUTO_END_MS);
+    }
+
+    function hideActivityCheck() {
         clearTimeout(activityAutoEnd);
         activityAutoEnd = null;
+        if (showActivityDialog.value) dismissDialog(showActivityDialog);
     }
 
     // --- Pause check ---
     function startPauseTimer(delay = PAUSE_CHECK_MS) {
         clearTimeout(pauseTimer);
         pauseTimer = setTimeout(() => {
-            showDialog(showPauseDialog);
+            showDialog(showPauseDialog, 'pause');
             // Auto-end after 1 hour if ignored
             pauseAutoEnd = setTimeout(() => {
                 dismissDialog(showPauseDialog);
@@ -163,13 +289,18 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
     }
 
     // --- beforeunload / pagehide ---
+    // The browser shows its own "Leave site?" question; its words cannot be changed
     function onBeforeUnload(e) {
         e.preventDefault();
+        e.returnValue = true; // older browsers ask only if this is set
+        onBeforeLeave();
     }
 
     function onPageHide() {
         const sessionId = getSessionId();
-        if (!sessionId || !cachedToken) return;
+        // Read, not refreshed: there is no time to wait here, and App.vue keeps it fresh
+        const token = useUserStore().user?.auth?.idToken;
+        if (!sessionId || !token) return;
         const url = `${SESSIONS_BASE_URL}/sessions/session/${sessionId}/end`;
         const body = duration.value > 0 ? JSON.stringify({ audioDurationSeconds: duration.value }) : '{}';
         try {
@@ -177,7 +308,7 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${cachedToken}`,
+                    Authorization: `Bearer ${token}`,
                 },
                 body,
                 keepalive: true,
@@ -199,25 +330,17 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
 
     // --- Dialog action handlers ---
 
-    /** "Alert Again in 1 Hour" */
-    function handleKeepRecording() {
-        dismissDialog(showActivityDialog);
-        clearTimeout(activityAutoEnd);
-        activityAutoEnd = null;
-        startActivityTimer(ACTIVITY_SNOOZE_MS);
+    /** Carry on, and check in again after this many more minutes */
+    function handleExtend(minutes) {
+        hideActivityCheck();
+        checkAtSeconds = duration.value + minutes * 60;
     }
 
     /** "End Session" from activity dialog */
     function handleEndFromDialog() {
-        dismissDialog(showActivityDialog);
-        stopActivityTimer();
+        hideActivityCheck();
+        checkAtSeconds = Infinity;
         onEndSession();
-    }
-
-    /** "Continue Recording" from pause dialog — caller also resumes the recorder */
-    function handleResumeFromPause() {
-        dismissDialog(showPauseDialog);
-        stopPauseTimer();
     }
 
     /** "Snooze 15 Minutes" */
@@ -241,42 +364,47 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
         stopSilenceTimers();
     }
 
-    /** Dismiss the silence-paused dialog (user will resume) */
-    function handleSilencePausedResume() {
-        showSilencePausedDialog.value = false;
-    }
-
     // --- Watchers ---
     watch(isSilent, (silent) => {
         if (!isRecording.value || isPaused.value) return;
         if (silent && !showSilenceDialog.value) {
-            showDialog(showSilenceDialog, SILENCE_SOUND_MS);
+            silenceSpoken = false;
+            showDialog(showSilenceDialog, 'silence');
             // Auto-pause after 2 minutes if user doesn't respond
             silenceAutoPause = setTimeout(() => {
                 dismissDialog(showSilenceDialog);
                 onPauseSession();
                 showSilencePausedDialog.value = true;
+                playClip('silencePaused');
             }, SILENCE_AUTO_PAUSE_MS);
         } else if (!silent && showSilenceDialog.value) {
             dismissDialog(showSilenceDialog);
             stopSilenceTimers();
+            // Sound came back on its own after the voice warned about it
+            if (silenceSpoken) playClip('heardAgain');
+            silenceSpoken = false;
         }
     });
 
     watch(isRecording, (recording) => {
         if (recording) {
-            cacheToken();
-            startActivityTimer();
+            checkAtSeconds = checkAfterMinutes * 60;
             attachPageHandlers();
         } else {
             cleanup();
         }
     });
 
+    watch(duration, (seconds) => {
+        if (!isRecording.value || isPaused.value) return;
+        if (seconds >= checkAtSeconds && !showActivityDialog.value) showActivityCheck();
+    });
+
     watch(isPaused, (paused) => {
         if (!isRecording.value) return;
         if (paused) {
-            stopActivityTimer();
+            // A check cut short comes back when recording resumes
+            hideActivityCheck();
             // Dismiss silence dialog if it triggered the pause
             if (showSilenceDialog.value) {
                 dismissDialog(showSilenceDialog);
@@ -287,16 +415,20 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
             stopPauseTimer();
             dismissDialog(showPauseDialog);
             showSilencePausedDialog.value = false;
-            startActivityTimer();
         }
     });
 
     // --- Cleanup ---
     function cleanup() {
-        stopActivityTimer();
+        clearTimeout(activityAutoEnd);
+        activityAutoEnd = null;
+        checkAtSeconds = Infinity;
         stopPauseTimer();
         stopSilenceTimers();
-        stopSoundLoop();
+        stopAlertLoop();
+        clearTimeout(alertQuietTimer);
+        alertQuietAt = 0;
+        alertPlaying.value = false;
         stopTitleFlash();
         detachPageHandlers();
         showActivityDialog.value = false;
@@ -305,19 +437,19 @@ export function useSessionGuard({ isRecording, isPaused, isSilent, duration, onE
         showSilencePausedDialog.value = false;
     }
 
-    onUnmounted(cleanup);
+    onScopeDispose(cleanup);
 
     return {
         showActivityDialog,
         showPauseDialog,
         showSilenceDialog,
         showSilencePausedDialog,
-        handleKeepRecording,
+        primeAlerts,
+        setCheckAfter,
+        handleExtend,
         handleEndFromDialog,
-        handleResumeFromPause,
         handleSnoozePause,
         handleSilenceDismiss,
-        handleSilencePausedResume,
         cleanup,
     };
 }
