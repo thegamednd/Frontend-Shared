@@ -14,13 +14,13 @@ const CLIP_FALLBACK_MS = 8000;                      // used if a clip's duration
 
 // Spoken alerts (Polly neural voice "Brian")
 const ALERT_CLIPS = {
-    // "The Lorekeeper is still recording. Is your session still going?"
+    // "The Scribe is still recording. Is your session still going?"
     activity: new URL('../assets/audio/scribe/session-check.mp3', import.meta.url).href,
     // "You paused the recording 15 minutes ago. Continue recording, or snooze this reminder."
     pause: new URL('../assets/audio/scribe/still-paused.mp3', import.meta.url).href,
-    // "The Lorekeeper hasn't heard anything for 30 seconds. Please check your microphone."
+    // "The Scribe hasn't heard anything for 30 seconds. Please check your microphone."
     silence: new URL('../assets/audio/scribe/no-audio.mp3', import.meta.url).href,
-    // "The Lorekeeper has paused recording, because it couldn't hear anything."
+    // "The Scribe has paused recording, because it couldn't hear anything."
     silencePaused: new URL('../assets/audio/scribe/auto-paused.mp3', import.meta.url).href,
     // "Okay, I hear you now."
     heardAgain: new URL('../assets/audio/scribe/heard-again.mp3', import.meta.url).href,
