@@ -16,7 +16,7 @@ export const useScribeStore = defineStore('scribe', {
         processing: false,
         uploadProgress: 0,
         isSplitting: false,
-        walletBalance: null,
+        creditBalance: null, // the person's own credits; null until loaded
     }),
 
     getters: {
@@ -173,7 +173,8 @@ export const useScribeStore = defineStore('scribe', {
             try {
                 this.processing = true;
                 const response = await apiClient.put(`${SESSIONS_BASE_URL}/sessions/session/${sessionId}/end`, body);
-                if (this.currentSession) {
+                // Another session may be open by the time a recording ends
+                if (this.currentSession?.sessionId === sessionId) {
                     this.currentSession.status = 'uploaded';
                 }
                 return response.data;
@@ -292,34 +293,11 @@ export const useScribeStore = defineStore('scribe', {
             }
         },
 
-        async getWallet() {
-            try {
-                const realmId = this._getRealmId();
-                const response = await apiClient.get(`${SESSIONS_BASE_URL}/sessions/wallet`, {
-                    params: { realmId },
-                });
-                this.walletBalance = response.data.balance;
-                return response.data;
-            } catch (err) {
-                this.error = err.response?.data?.message || err.message;
-                throw err;
-            }
-        },
-
-        async verifyScribePayment(orderId, amount) {
-            try {
-                const realmId = this._getRealmId();
-                const response = await apiClient.post(`${SESSIONS_BASE_URL}/sessions/wallet/add-funds`, {
-                    orderId, amount, realmId,
-                });
-                if (response.data.balance !== undefined) {
-                    this.walletBalance = response.data.balance;
-                }
-                return response.data;
-            } catch (err) {
-                this.error = err.response?.data?.message || err.message;
-                throw err;
-            }
+        /** The caller's own credits, which the Lorekeeper spends too */
+        async getCredits() {
+            const response = await apiClient.get(`${SESSIONS_BASE_URL}/sessions/wallet`);
+            this.creditBalance = response.data.balance;
+            return this.creditBalance;
         },
 
         async deleteSession(sessionId) {
@@ -344,22 +322,6 @@ export const useScribeStore = defineStore('scribe', {
                 const response = await apiClient.get(`${SESSIONS_BASE_URL}/sessions/session/${sessionId}/download-urls`, {
                     params: { realmId },
                 });
-                return response.data;
-            } catch (err) {
-                this.error = err.response?.data?.message || err.message;
-                throw err;
-            }
-        },
-
-        async adminSetWalletBalance(balance) {
-            try {
-                const realmId = this._getRealmId();
-                const response = await apiClient.post(`${SESSIONS_BASE_URL}/sessions/wallet/admin-set`, {
-                    balance, realmId,
-                });
-                if (response.data.balance !== undefined) {
-                    this.walletBalance = response.data.balance;
-                }
                 return response.data;
             } catch (err) {
                 this.error = err.response?.data?.message || err.message;

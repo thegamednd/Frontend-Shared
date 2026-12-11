@@ -10,7 +10,7 @@
           v-if="canCreateReports"
           :to="scribeRoute"
           class="btn btn-secondary"
-          title="Record a session with the Lorekeeper"
+          title="Record a session with The Scribe"
           aria-label="Record a session"
         >
           <i class="material-symbols-outlined" aria-hidden="true">mic</i>

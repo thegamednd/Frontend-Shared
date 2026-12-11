@@ -9,5 +9,5 @@ export const features = {
   hasGamingSystems: !!import.meta.env.VITE_HAS_GAMING_SYSTEMS,
   appName: import.meta.env.VITE_APP_NAME || 'RealmForge',
   appPrefix: import.meta.env.VITE_APP_PREFIX || 'rf',
-  scribeName: import.meta.env.VITE_SCRIBE_NAME || 'Lorekeeper',
+  scribeName: import.meta.env.VITE_SCRIBE_NAME || 'The Scribe',
 };

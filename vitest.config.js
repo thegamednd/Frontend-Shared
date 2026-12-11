@@ -13,6 +13,7 @@ export default defineConfig({
         alias: [
             // Installed by the consuming apps, not by shared's devDependencies.
             { find: 'vue-multiselect/dist/vue-multiselect.min.css', replacement: path.resolve(__dirname, './src/test/stubs/vue-multiselect.css') },
+            { find: 'vue-multiselect/dist/vue-multiselect.css', replacement: path.resolve(__dirname, './src/test/stubs/vue-multiselect.css') },
             { find: /^vue-multiselect$/, replacement: path.resolve(__dirname, './src/test/stubs/vue-multiselect.js') },
             // CKEditor is installed by the consuming apps, not by shared's devDependencies.
             { find: 'ckeditor5/ckeditor5.css', replacement: path.resolve(__dirname, './src/test/stubs/ckeditor5.css') },
