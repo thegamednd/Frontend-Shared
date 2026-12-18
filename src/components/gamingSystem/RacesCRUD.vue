@@ -52,7 +52,10 @@
           <div class="col-description">Description</div>
         </div>
         <div v-for="raceItem in filteredRaces" :key="raceItem.ID" class="table-row" :class="{ 'disabled-race': raceItem.IsDisabled, 'expanded': expandedRowId === raceItem.ID }" @click="editRace(raceItem)">
-          <div class="col-name">{{ raceItem.RaceName }}</div>
+          <div class="col-name">
+            {{ raceItem.RaceName }}
+            <span v-if="raceItem.ReplacedBy" class="replaced-note">{{ replacedNote(raceItem) }}</span>
+          </div>
           <div class="col-description" :title="raceItem.ShortDescription || extractShortDesc(raceItem.Content)">
             {{ raceItem.ShortDescription || extractShortDesc(raceItem.Content) }}
             <span class="lifespan-years">{{ lifespanLabel(raceItem) }}</span>
@@ -93,6 +96,11 @@
             <span class="material-symbols-outlined">error</span>
             {{ error }}
           </div>
+
+          <p v-if="editingRace && editingRace.ReplacedBy" class="replaced-note replaced-note--form">
+            <span class="material-symbols-outlined" aria-hidden="true">swap_horiz</span>
+            {{ replacedNote(editingRace) }}
+          </p>
 
           <p v-if="isCreatingOverride" class="override-notice">
             <span class="material-symbols-outlined">info</span>
@@ -344,7 +352,7 @@
 
             <!-- Restore Button for Disabled Races -->
             <button
-              v-if="editingRace && editingRace.IsDisabled && !isCreatingOverride"
+              v-if="editingRace && editingRace.IsDisabled && !editingRace.ReplacedBy && !isCreatingOverride"
               type="button"
               @click="restoreRace"
               class="btn-success"
@@ -683,6 +691,7 @@ import {
   isImmortalRace, toPercentPayload, validPercent
 } from '@shared/utils/raceLifespan';
 import { normalizeTraits } from '@shared/utils/raceTraits';
+import { raceCoverage, keepRaceInList } from '@shared/utils/racePackages';
 import DeleteRaceWarning from '@shared/components/dialogs/DeleteRaceWarning.vue';
 import EntryListEditor from '@shared/components/gamingSystem/EntryListEditor.vue';
 import {
@@ -715,6 +724,11 @@ const props = defineProps({
   allowedRaceIds: {
     type: Array,
     default: null  // null = all races, array = specific IDs only
+  },
+  // Every shop product of the gaming system; races no product covers stay in the list
+  systemProducts: {
+    type: Array,
+    default: null
   }
 });
 
@@ -764,6 +778,10 @@ const saving = ref(false);
 const disabling = ref(false);
 const filterText = ref('');
 const showDisabled = ref(false);
+
+function replacedNote(race) {
+  return `Replaced by ${race.ReplacedBy.PackageName}'s ${race.ReplacedBy.RaceName}. It comes back if you switch that pack off.`;
+}
 const loadingRaceId = ref(null);
 
 // Template viewing state
@@ -850,17 +868,20 @@ const isFormValid = computed(() => {
   return formData.value.RaceName.trim().length > 0 && !lifespanError.value && !lifespanMissing.value;
 });
 
+const coverage = computed(() => raceCoverage(props.systemProducts));
+
 const filteredRaces = computed(() => {
   let filtered = races.value;
 
   // Filter by allowed race IDs (from ManageRaces package toggles)
   // Falls back to account access if allowedRaceIds not provided
+  // Races no product covers (RF's free Human) are always kept, as the API keeps them
   if (props.allowedRaceIds !== null) {
-    filtered = filtered.filter(r => props.allowedRaceIds.includes(r.ID) || r.RealmID);
+    filtered = filtered.filter(r => keepRaceInList(r, props.allowedRaceIds, coverage.value));
   } else if (props.gamingSystemId) {
     const racesAccess = accountStore.access?.[props.gamingSystemId]?.Races;
     if (Array.isArray(racesAccess)) {
-      filtered = filtered.filter(r => racesAccess.includes(r.ID) || r.RealmID);
+      filtered = filtered.filter(r => keepRaceInList(r, racesAccess, coverage.value));
     }
   }
 
@@ -1147,6 +1168,10 @@ const saveRace = async () => {
       delete templateData.RealmID;
       delete templateData.CreatedAt;
       delete templateData.UpdatedAt;
+      // ReplacedBy is read-time only. A replaced race is shown as disabled, but that is
+      // not stored, so it must not be saved as the override's own IsDisabled.
+      if (templateData.ReplacedBy) delete templateData.IsDisabled;
+      delete templateData.ReplacedBy;
 
       const overrideData = {
         ...templateData,
@@ -1661,6 +1686,28 @@ defineExpose({
 .disabled-race {
   background: rgba(128, 128, 128, 0.15) !important;
   opacity: 0.7;
+}
+
+.replaced-note {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--theme-accent);
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.replaced-note--form {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0 0 1rem 0;
+  padding: 0.75rem 1rem;
+  background: color-mix(in srgb, var(--theme-accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 30%, transparent);
+  border-radius: 0.5rem;
+  font-size: 0.9rem;
 }
 
 .disabled-race:hover {

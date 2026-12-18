@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { useRealmStore } from '@shared/stores/realm';
 import { watch } from 'vue';
 import apiClient from '@shared/utils/api';
+import { pickRaceByName } from '@shared/utils/raceChoices';
 
 export const useRacesStore = defineStore('races', {
     state: () => ({
@@ -49,7 +50,7 @@ export const useRacesStore = defineStore('races', {
 
         // Get a specific race by name
         getRaceByName: (state) => (raceName) => {
-            return Object.values(state.races).find(r => r.RaceName === raceName) || null;
+            return pickRaceByName(Object.values(state.races), raceName);
         }
     },
     actions: {
