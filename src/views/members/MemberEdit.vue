@@ -464,6 +464,7 @@ import { hpTotal as getHpTotal } from '@shared/utils/hp';
 import VueMultiselect from 'vue-multiselect';
 import 'vue-multiselect/dist/vue-multiselect.min.css';
 import InlineEditor from '@shared/components/cms/InlineEditor.vue';
+import { raceChoices, pickRaceByName } from '@shared/utils/raceChoices';
 
 const route = useRoute();
 const router = useRouter();
@@ -604,8 +605,7 @@ const availableClasses = computed(() => {
 
 // Available races (loaded via API)
 const filteredRaceOptions = computed(() => {
-  return loadedRaces.value
-    .sort((a, b) => (a.RaceName || '').localeCompare(b.RaceName || ''));
+  return raceChoices(loadedRaces.value, character.Races);
 });
 
 // Note: Level can now be set for both living and deceased characters
@@ -856,13 +856,13 @@ const loadCharacter = async (characterId) => {
             const parsed = parseDynamoDBValue(raceItem);
 
             if (typeof parsed === 'string') {
-              const raceObj = loadedRaces.value.find(race => race.RaceName === parsed);
+              const raceObj = pickRaceByName(loadedRaces.value, parsed);
               return raceObj || { ID: parsed, RaceName: parsed };
             } else if (parsed && typeof parsed === 'object' && parsed.RaceName) {
-              const raceObj = loadedRaces.value.find(race => race.RaceName === parsed.RaceName);
+              const raceObj = pickRaceByName(loadedRaces.value, parsed.RaceName);
               return raceObj || { ID: parsed.ID, RaceName: parsed.RaceName };
             } else if (parsed && typeof parsed === 'object' && parsed.name) {
-              const raceObj = loadedRaces.value.find(race => race.RaceName === parsed.name);
+              const raceObj = pickRaceByName(loadedRaces.value, parsed.name);
               return raceObj || { ID: parsed.name, RaceName: parsed.name };
             }
 

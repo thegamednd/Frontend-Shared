@@ -13,6 +13,18 @@
         </h1>
       </div>
 
+      <!-- Race notices (owners and DMs) -->
+      <RaceClashNotice v-if="canManageRaces && raceClashes.length" :clashes="raceClashes" />
+      <template v-if="canManageRaces">
+        <ReplacedRaceNotice
+          v-for="item in replacedItems"
+          :key="item.race.ID"
+          :item="item"
+          :busy="movingRace === item.race.ID"
+          @move="moveCharacters(item)"
+        />
+      </template>
+
       <!-- Configuring System State -->
       <div v-if="isConfiguringSystem" class="loading-container">
         <div class="loading-spinner"></div>
@@ -169,6 +181,7 @@
           :gamingSystemId="gamingSystem?.ID || null"
           :realmId="realmStore.activeRealmId"
           :allowedRaceIds="allowedRaceIds"
+          :systemProducts="systemProducts"
           :key="crudKey"
         />
         <div v-else class="no-data">
@@ -192,6 +205,10 @@ import { useGamingSystemsStore } from '@shared/stores/gamingSystems';
 import { useRacesStore } from '@shared/stores/races';
 import { useNotifications } from '@shared/composables/useNotifications';
 import { useShopStore } from '@shared/stores/shop';
+import { useCharacterStore } from '@shared/stores/character';
+import RaceClashNotice from '@shared/components/gamingSystem/RaceClashNotice.vue';
+import ReplacedRaceNotice from '@shared/components/gamingSystem/ReplacedRaceNotice.vue';
+import { findRaceClashes, renamedReplacedRaces, charactersUsingRace, renameRace } from '@shared/utils/raceClashes';
 import RacesCRUD from '@shared/components/gamingSystem/RacesCRUD.vue';
 import ScandalsToggleCard from '@shared/components/dynasties/ScandalsToggleCard.vue';
 import { DEFAULT_HUMAN_LIFESPAN, toPercentPayload, validHumanLifespan } from '@shared/utils/raceLifespan';
@@ -207,6 +224,7 @@ const userStore = useUserStore();
 const gamingSystemsStore = useGamingSystemsStore();
 const racesStore = useRacesStore();
 const shopStore = useShopStore();
+const characterStore = useCharacterStore();
 const { notifySuccess, notifyError } = useNotifications();
 
 // State
@@ -234,6 +252,12 @@ const gamingSystem = computed(() => {
 const canManageRaces = computed(() => {
   return realmStore.isOwner || realmStore.isRealmDM;
 });
+
+// Every product of the races system (loaded in loadRacePackages). RacesCRUD uses them to keep
+// races no product covers, such as RF's free Human, which no package card lists.
+const systemProducts = computed(() =>
+  gamingSystem.value?.ID ? shopStore.getProductsBySystemId(gamingSystem.value.ID) : []
+);
 
 /**
  * Compute allowed race IDs from enabled packages.
@@ -560,6 +584,57 @@ async function saveRacePackages() {
     notifyError(error.response?.data?.message || 'Failed to save race packages. Please try again.');
   } finally {
     savingPackages.value = false;
+  }
+}
+
+// ==================================================
+// Race notices: name clashes and characters on a replaced race
+// ==================================================
+const raceClashes = computed(() =>
+  findRaceClashes(racesStore.getRacesForCurrentRealm, racePackages.value, gamingSystem.value?.Name || 'the base game')
+);
+const renamedReplaced = computed(() => renamedReplacedRaces(racesStore.getRacesForCurrentRealm));
+// The character store can still hold characters from a previous realm
+const realmCharacters = computed(() =>
+  Object.values(characterStore.characters || {}).filter(c => c?.RealmID === realmStore.activeRealmId)
+);
+const replacedItems = computed(() =>
+  renamedReplaced.value
+    .map(item => ({ ...item, characters: charactersUsingRace(realmCharacters.value, item.oldName) }))
+    .filter(item => item.characters.length > 0)
+);
+const movingRace = ref(null);
+
+// Characters are only needed once a renamed replaced race exists
+watch(
+  () => canManageRaces.value && renamedReplaced.value.length > 0,
+  (needed) => { if (needed) characterStore.loadCharactersForActiveRealm(); },
+  { immediate: true }
+);
+
+async function moveCharacters(item) {
+  if (movingRace.value) return;
+  movingRace.value = item.race.ID;
+  let failed = false;
+  let moved = 0;
+  try {
+    for (const character of item.characters) {
+      try {
+        const result = await characterStore.updateCharacter(character.ID, {
+          Races: renameRace(character.Races, item.oldName, item.newName),
+        });
+        if (result === null || result === undefined) failed = true;
+        else moved++;
+      } catch (error) {
+        console.error('Error moving character to new race:', error);
+        failed = true;
+      }
+    }
+    if (failed) notifyError('Some characters could not be moved. Try again.');
+    else notifySuccess(`Moved ${moved} ${moved === 1 ? 'character' : 'characters'} to ${item.newName}.`);
+    await characterStore.loadCharactersForActiveRealm();
+  } finally {
+    movingRace.value = null;
   }
 }
 

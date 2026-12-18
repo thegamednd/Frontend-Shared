@@ -367,12 +367,16 @@ import { useRealmStore } from '@shared/stores/realm';
 import { useUserStore } from '@shared/stores/user';
 import { useFactionStore } from '@shared/stores/faction';
 import { toggleMembership, setMembershipKnown } from '@shared/utils/factions';
+import { raceChoices } from '@shared/utils/raceChoices';
+import { raceCoverage, keepRaceInList } from '@shared/utils/racePackages';
+import { useShopStore } from '@shared/stores/shop';
 import { useRouter } from 'vue-router';
 
 const characterStore = useCharacterStore();
 const userStore = useUserStore();
 const realmStore = useRealmStore();
 const factionStore = useFactionStore();
+const shopStore = useShopStore();
 
 // Conditionally import gaming-system-specific stores (resolved in onMounted)
 let classesStore = null;
@@ -465,6 +469,14 @@ onMounted(async () => {
     }
 
     if (canManageFactions.value) factionStore.loadFactions();
+
+    // The races system's products tell which races no product covers (RF's free Human);
+    // the account filter below must not drop those
+    const racesSystemId = realmStore.activeRealmRacesSystemId;
+    if (features.hasRaces && racesSystemId && Array.isArray(accountStore?.access?.[racesSystemId]?.Races)) {
+        shopStore.fetchSystemProducts(racesSystemId, false, { source: 'realm-create' })
+            .catch((e) => console.warn('Failed to fetch system products:', e));
+    }
 });
 
 watch(() => characterGroup.value, (newVal) => {
@@ -502,7 +514,7 @@ watch(() => realmStore.activeRealmId, (newVal) => {
     characterData.value.RealmID = newVal;
 });
 
-// Filter races by granular access
+// Filter races by granular access; disabled and replaced races are not offered
 const filteredRaceOptions = computed(() => {
     if (!storesReady.value || !racesStore) return [];
     let races = racesStore.getSortedRaces;
@@ -510,10 +522,11 @@ const filteredRaceOptions = computed(() => {
     if (gamingSystemId && accountStore) {
         const racesAccess = accountStore.access?.[gamingSystemId]?.Races;
         if (Array.isArray(racesAccess)) {
-            races = races.filter(r => racesAccess.includes(r.ID) || r.RealmID);
+            const coverage = raceCoverage(shopStore.getProductsBySystemId(gamingSystemId));
+            races = races.filter(r => keepRaceInList(r, racesAccess, coverage));
         }
     }
-    return races;
+    return raceChoices(races, memberRaces.value);
 });
 
 const filteredClasses = computed(() => {
