@@ -146,7 +146,7 @@
             <div class="form-group">
               <label for="raceLifespan">
                 <span class="material-symbols-outlined">hourglass_bottom</span>
-                Lifespan (% of human)
+                Lifespan (% of human) *
               </label>
               <input
                 id="raceLifespan"
@@ -159,11 +159,16 @@
                 placeholder="100"
                 class="form-input"
                 :disabled="formIsHuman || formIsImmortal"
+                :required="!formIsHuman && !formIsImmortal"
+                aria-describedby="raceLifespanHint"
               />
-              <small v-if="formIsHuman" class="form-hint">Always 100%. Humans set the baseline.</small>
-              <small v-else-if="formIsImmortal" class="form-hint">Not used while Immortal is ticked.</small>
-              <small v-else-if="lifespanError" class="form-hint lifespan-form-error">{{ lifespanError }}</small>
-              <small v-else class="form-hint">About {{ formYears }} years. {{ lifespanBlankHint }}</small>
+              <small v-if="formIsHuman" id="raceLifespanHint" class="form-hint">Always 100%. Humans set the baseline.</small>
+              <small v-else-if="formIsImmortal" id="raceLifespanHint" class="form-hint">Not used while Immortal is ticked.</small>
+              <small v-else-if="lifespanError" id="raceLifespanHint" class="form-hint lifespan-form-error">{{ lifespanError }}</small>
+              <small v-else-if="lifespanMissing" id="raceLifespanHint" class="form-hint">
+                Required. 100 is a human lifespan, about {{ humanLifespan }} years.
+              </small>
+              <small v-else id="raceLifespanHint" class="form-hint">About {{ formYears }} years.</small>
             </div>
 
             <div class="form-group">
@@ -677,6 +682,7 @@ import {
   DEFAULT_HUMAN_LIFESPAN, isHuman, lifespanPercentOf, expectedYears,
   isImmortalRace, toPercentPayload, validPercent
 } from '@shared/utils/raceLifespan';
+import { normalizeTraits } from '@shared/utils/raceTraits';
 import DeleteRaceWarning from '@shared/components/dialogs/DeleteRaceWarning.vue';
 import EntryListEditor from '@shared/components/gamingSystem/EntryListEditor.vue';
 import {
@@ -805,30 +811,17 @@ const lifespanError = computed(() => {
   if (n === undefined) return String(lifespanInput.value ?? '').trim() === '' ? '' : 'Enter a whole number from 10 to 10000.';
   return validPercent(n) ? '' : 'Enter a whole number from 10 to 10000.';
 });
-// Blank never sends LifespanPercent: updates keep the stored value, overrides carry the
-// template's, new races store nothing (reads as 100). editingRace is the race being
-// edited or the template being overridden.
-const storedLifespanPercent = computed(() => {
-  const n = Number(editingRace.value?.LifespanPercent);
-  return editingRace.value?.LifespanPercent != null && validPercent(n) ? n : null;
-});
-const lifespanBlankHint = computed(() =>
-  storedLifespanPercent.value != null ? 'Leave blank to keep the current value.' : 'Leave blank for 100%.');
-const formYears = computed(() => {
-  const n = lifespanPayload.value;
-  const effective = validPercent(n) ? n : (storedLifespanPercent.value ?? 100);
-  return expectedYears(humanLifespan.value, effective);
-});
+// Every race but Human and the immortal ones must say how long it lives. The field opens
+// filled with the stored value (or the template's, for a custom version), so it is only
+// blank for a new race, a race saved before this was required, or when cleared.
+const lifespanMissing = computed(() =>
+  !formIsHuman.value && !formIsImmortal.value && lifespanPayload.value === undefined && !lifespanError.value);
+const formYears = computed(() => expectedYears(humanLifespan.value, lifespanPayload.value ?? 100));
 
 // Racial traits are structured objects ({ name, description }), edited via the
 // EntryListEditor. normalizeTraits coerces stored data (objects or legacy
 // strings) into the editor's shape; serializeTraits trims and drops blank rows.
 const traitsList = ref([]);
-function normalizeTraits(traits) {
-  return (traits || []).map(t => (typeof t === 'string'
-    ? { name: t, description: '' }
-    : { name: t?.name || '', description: t?.description || '' }));
-}
 function serializeTraits(list) {
   return (list || [])
     .map(t => ({ name: (t.name || '').trim(), description: (t.description || '').trim() }))
@@ -854,7 +847,7 @@ const deleting = ref(false);
 
 // Computed
 const isFormValid = computed(() => {
-  return formData.value.RaceName.trim().length > 0 && !lifespanError.value;
+  return formData.value.RaceName.trim().length > 0 && !lifespanError.value && !lifespanMissing.value;
 });
 
 const filteredRaces = computed(() => {
