@@ -194,16 +194,26 @@
                         </p>
                     </div>
                 </div>
-                <button
-                    v-if="editable"
-                    type="button"
-                    class="add-slot"
-                    :disabled="addBlocked"
-                    :aria-describedby="blockedText ? blockedId : null"
-                    @click="emit('add', { role: 'child' })"
-                >
-                    + Add child
-                </button>
+                <div v-if="editable" class="child-adds">
+                    <button
+                        type="button"
+                        class="add-slot"
+                        :disabled="addBlocked"
+                        :aria-describedby="blockedText ? blockedId : null"
+                        @click="emit('add', { role: 'child' })"
+                    >
+                        + Add child
+                    </button>
+                    <button
+                        type="button"
+                        class="add-slot"
+                        :disabled="addBlocked"
+                        :aria-describedby="blockedText ? blockedId : null"
+                        @click="emit('add', { role: 'child', bastard: true })"
+                    >
+                        + Add bastard child
+                    </button>
+                </div>
             </div>
         </section>
     </div>
@@ -734,8 +744,11 @@ watch(
     color: color-mix(in srgb, var(--theme-text) 40%, transparent);
     cursor: not-allowed;
 }
+/* Side by side on phones, stacked as one column beside the children from 640px. */
+.child-adds { display: flex; flex-flow: row wrap; justify-content: center; gap: 0.6em; }
 
 @media (min-width: 640px) {
+    .child-adds { flex-flow: column; }
     .hourglass { padding: 1.25em 1.25em 1.5em; }
     .hg-row { grid-template-columns: 6.5em minmax(0, 1fr); gap: 0.75em; }
     .hg-row + .hg-row { margin-top: 2.5em; padding-top: 0; border-top: none; }

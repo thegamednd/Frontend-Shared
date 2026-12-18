@@ -11,6 +11,8 @@ const RACES = [
     { ID: 'h', RaceName: 'Human', RealmID: 'r1', Content: 'x', Tags: [], LifespanPercent: 100 },
     { ID: 'd', RaceName: 'Dwarf', IsTemplate: true, Content: 'x', Tags: [], LifespanPercent: 400 },
     { ID: 'e', RaceName: 'Elf', RealmID: 'r1', Content: 'x', Tags: [], LifespanPercent: 750 },
+    { ID: 'g', RaceName: 'Demi-God', RealmID: 'r1', Content: 'x', Tags: [], LifespanPercent: 900, Immortal: true },
+    { ID: 't', RaceName: 'Titan', IsTemplate: true, Content: 'x', Tags: [], Immortal: true },
 ];
 vi.mock('@shared/stores/races', () => ({
     useRacesStore: () => ({
@@ -128,5 +130,69 @@ describe('RacesCRUD lifespan', () => {
         const text = w.text();
         expect(text).toContain('Leave blank for 100%.');
         expect(text).toContain('About 62 years');
+    });
+});
+
+describe('RacesCRUD immortal', () => {
+    beforeEach(() => { put.mockClear(); post.mockClear(); });
+    const save = async (w) => {
+        await w.find('button.btn-primary').trigger('click');
+        await flushPromises();
+    };
+
+    it('lists an immortal race as Immortal instead of by years', async () => {
+        const w = await setup();
+        const row = w.findAll('.table-row').find(r => r.text().includes('Demi-God'));
+        expect(row.text()).toContain('Immortal');
+        expect(row.text()).not.toContain('Lives about');
+    });
+
+    it('ticking it switches the lifespan off, and saving leaves the stored lifespan alone', async () => {
+        const w = await setup();
+        await openRace(w, 'Elf');
+        expect(w.find('#raceImmortal').element.checked).toBe(false);
+        await w.find('#raceLifespan').setValue('3');
+        await w.find('#raceImmortal').setValue(true);
+        expect(w.find('#raceLifespan').attributes('disabled')).toBeDefined();
+        expect(w.text()).not.toContain('Enter a whole number from 10 to 10000.');
+        await save(w);
+        expect(put.mock.calls[0][1].Immortal).toBe(true);
+        expect('LifespanPercent' in put.mock.calls[0][1]).toBe(false);
+    });
+
+    it('unticking it sends false, so the old lifespan counts again', async () => {
+        const w = await setup();
+        await openRace(w, 'Demi-God');
+        expect(w.find('#raceImmortal').element.checked).toBe(true);
+        await w.find('#raceImmortal').setValue(false);
+        await save(w);
+        expect(put.mock.calls[0][1]).toMatchObject({ Immortal: false, LifespanPercent: 900 });
+    });
+
+    it('a custom version of an immortal template can be made mortal', async () => {
+        const w = await setup();
+        await openRace(w, 'Titan');
+        expect(w.find('#raceImmortal').element.checked).toBe(true);
+        await w.find('#raceImmortal').setValue(false);
+        await save(w);
+        expect(post.mock.calls[0][1]).toMatchObject({ Replaces: 't', Immortal: false });
+    });
+
+    it('Human cannot be immortal', async () => {
+        const w = await setup();
+        await openRace(w, 'Human');
+        expect(w.find('#raceImmortal').attributes('disabled')).toBeDefined();
+        await save(w);
+        expect(put.mock.calls[0][1].Immortal).toBe(false);
+    });
+
+    it('a new race starts mortal, even after an immortal one was open', async () => {
+        const w = await setup();
+        await openRace(w, 'Demi-God');
+        await w.find('.close-btn').trigger('click');
+        await flushPromises();
+        await w.find('.add-btn').trigger('click');
+        await flushPromises();
+        expect(w.find('#raceImmortal').element.checked).toBe(false);
     });
 });

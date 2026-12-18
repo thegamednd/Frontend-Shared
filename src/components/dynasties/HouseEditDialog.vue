@@ -17,6 +17,22 @@
                         <textarea id="hf-desc" v-model="form.description" rows="4"></textarea>
                     </div>
 
+                    <div class="field">
+                        <label class="check">
+                            <input
+                                id="hf-family-first"
+                                v-model="form.familyNameFirst"
+                                type="checkbox"
+                                aria-describedby="hf-family-first-hint"
+                            />
+                            Family name first
+                        </label>
+                        <p id="hf-family-first-hint" class="hint">
+                            For a house that writes the family name before the given name, like Mori Haruhisa. The yearly
+                            advance names newborns and new spouses that way.
+                        </p>
+                    </div>
+
                     <div class="sigil-field">
                         <img v-if="sigilShown" class="sigil-preview" :src="form.sigil" alt="" @error="sigilBroken = true" />
                         <span v-else class="sigil-preview placeholder" aria-hidden="true">{{ initial }}</span>
@@ -70,9 +86,38 @@
                                 <p v-if="founderBornError" class="field-error">{{ founderBornError }}</p>
                             </div>
                         </div>
+                        <div v-if="founderMode === 'new'" class="field">
+                            <label for="hf-founder-race">Race</label>
+                            <input
+                                id="hf-founder-race"
+                                v-model="founderRace"
+                                type="text"
+                                autocomplete="off"
+                                list="hf-races"
+                                aria-describedby="hf-founder-race-hint"
+                            />
+                            <datalist id="hf-races">
+                                <option v-for="r in raceSuggestions" :key="r" :value="r" />
+                            </datalist>
+                            <p id="hf-founder-race-hint" class="hint">For a mixed ancestry, edit the founder after saving.</p>
+                        </div>
                         <p v-if="founderMode === 'character'" class="hint">
                             If the character has no birth year, add one to their sheet first, or start from a new person.
                         </p>
+                    </fieldset>
+
+                    <fieldset v-if="editing && letterPlayers.length" class="group">
+                        <legend>No yearly letters</legend>
+                        <p class="hint">
+                            A ticked player hears nothing about this house's people in the yearly letters. Their
+                            characters stay in the house.
+                        </p>
+                        <div class="player-list">
+                            <label v-for="p in letterPlayers" :key="p.userId" class="check">
+                                <input v-model="noLetters" type="checkbox" :value="p.userId" :data-no-letters="p.userId" />
+                                {{ p.name }}
+                            </label>
+                        </div>
                     </fieldset>
 
                     <p v-if="failure" class="save-error" role="alert">
@@ -97,6 +142,8 @@
 import { computed, nextTick, reactive, ref } from 'vue';
 import { useDynastiesStore } from '@shared/stores/dynasties';
 import { useRealmStore } from '@shared/stores/realm';
+import { useCharacterStore } from '@shared/stores/character';
+import { characterRaceNames } from '@shared/utils/dynastyCharacters';
 import { toSignedYear } from '@shared/utils/dynastyYears';
 import { saveFailure, upgradeUrl } from '@shared/utils/dynastyErrors';
 
@@ -106,6 +153,7 @@ import CharacterPicker from './CharacterPicker.vue';
 const emit = defineEmits(['saved']);
 const dynastiesStore = useDynastiesStore();
 const realmStore = useRealmStore();
+const characterStore = useCharacterStore();
 const abbr = computed(() => realmStore.activeRealm?.DateSuffix?.Abbr || 'SF');
 
 const dialogRef = ref(null);
@@ -114,7 +162,7 @@ const editing = ref(null);
 const saving = ref(false);
 const failure = ref(null);
 const sigilBroken = ref(false);
-const form = reactive({ name: '', description: '', sigil: '' });
+const form = reactive({ name: '', description: '', sigil: '', familyNameFirst: false });
 
 const initial = computed(() => (form.name || '?').trim().charAt(0).toUpperCase() || '?');
 const sigilShown = computed(() => /^https?:\/\/\S+$/i.test(form.sigil.trim()) && !sigilBroken.value);
@@ -123,6 +171,13 @@ const founderMode = ref('none');
 const founderCharacterId = ref(null);
 const founderName = ref('');
 const founderBorn = ref('');
+const founderRace = ref('');
+const raceSuggestions = computed(() => characterRaceNames(characterStore.characters));
+// Edit mode: the realm's players, and those who get no yearly letter about this house. The list shows only once the
+// players have loaded; until then a save leaves the house's list as it is.
+const noLetters = ref([]);
+const lettersReady = ref(false);
+const letterPlayers = computed(() => (lettersReady.value ? dynastiesStore.letters.players || [] : []));
 // Edit mode: the house's people to choose a founder from, and the choice.
 const people = ref([]);
 const founderId = ref('');
@@ -153,17 +208,34 @@ function open(house = null, housePeople = null) {
     form.name = house?.name || '';
     form.description = house?.description || '';
     form.sigil = house?.sigil || '';
+    form.familyNameFirst = house?.familyNameFirst === true;
     sigilBroken.value = false;
     founderMode.value = 'none';
     founderCharacterId.value = null;
     founderName.value = '';
     founderBorn.value = '';
+    founderRace.value = '';
+    noLetters.value = [...(house?.noLetters || [])];
+    lettersReady.value = false;
+    openCount++;
+    if (house) loadLetterPlayers(openCount);
     failure.value = null;
     saving.value = false;
     createdHouse = null;
     createdPerson = null;
     dialogRef.value?.showModal();
     nextTick(() => nameRef.value?.focus());
+}
+
+// Each opening counts, so a slow load for a house since closed never shows its list in another.
+let openCount = 0;
+async function loadLetterPlayers(opened) {
+    try {
+        await dynastiesStore.fetchLetters();
+        if (opened === openCount) lettersReady.value = true;
+    } catch {
+        // No list to show: the house's own list is kept as it is.
+    }
 }
 
 function close() {
@@ -200,7 +272,13 @@ async function save() {
 
     saving.value = true;
     failure.value = null;
-    const payload = { name, description: form.description.trim() || null, sigil: sigil || null };
+    const payload = {
+        name,
+        description: form.description.trim() || null,
+        sigil: sigil || null,
+        familyNameFirst: form.familyNameFirst,
+    };
+    if (editing.value && letterPlayers.value.length) payload.noLetters = [...noLetters.value];
     try {
         if (editing.value) {
             createdHouse = await dynastiesStore.saveHouse({
@@ -222,6 +300,7 @@ async function save() {
                                   houseId: createdHouse.id,
                                   gender: 'unknown',
                                   born: toSignedYear(founderBorn.value),
+                                  ...(founderRace.value.trim() ? { ancestry: { [founderRace.value.trim()]: 100 } } : {}),
                               }
                     );
                 }
@@ -242,6 +321,7 @@ defineExpose({ open });
 
 <style scoped src="./dynastyDialog.css"></style>
 <style scoped>
+.player-list { display: flex; flex-wrap: wrap; gap: 0.5em 1.25em; }
 .sigil-field { display: flex; align-items: flex-start; gap: 0.9em; }
 .sigil-input { flex: 1; }
 .sigil-preview {

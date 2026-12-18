@@ -56,6 +56,15 @@ describe('Hourglass', () => {
         expect(child[0].attributes('disabled')).toBeUndefined();
     });
 
+    it('offers a bastard child beside an ordinary one, to editors only', async () => {
+        const w = mountHourglass({ reason: null });
+        await addButtons(w, 'Add child')[0].trigger('click');
+        await addButtons(w, 'Add bastard child')[0].trigger('click');
+        expect(w.emitted('add')).toEqual([[{ role: 'child' }], [{ role: 'child', bastard: true }]]);
+        await w.setProps({ editable: false });
+        expect(addButtons(w, 'Add bastard child')).toHaveLength(0);
+    });
+
     it('disables every add slot and names the limit when the family is full', () => {
         const w = mountHourglass({ reason: 'full' });
         const enabledChild = addButtons(w, 'Add child').filter((b) => b.attributes('disabled') === undefined);

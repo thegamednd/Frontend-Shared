@@ -58,7 +58,7 @@
         </template>
 
         <template v-if="editor">
-            <PersonEditDialog ref="personDialog" @saved="onPersonSaved" @saved-another="refresh" />
+            <PersonEditDialog ref="personDialog" @saved="onPersonSaved" @picked="onParentPicked" @saved-another="refresh" />
             <MarriageEditDialog ref="marriageDialog" @saved="refresh" @deleted="refresh" />
             <DynastyConfirmDialog
                 :open="confirmOpen"
@@ -85,6 +85,7 @@ import PersonPanel from '@shared/components/dynasties/PersonPanel.vue';
 import PersonEditDialog from '@shared/components/dynasties/PersonEditDialog.vue';
 import MarriageEditDialog from '@shared/components/dynasties/MarriageEditDialog.vue';
 import DynastyConfirmDialog from '@shared/components/dynasties/DynastyConfirmDialog.vue';
+import { isOutsideMarriage } from '@shared/utils/dynastyBirth';
 import { saveFailure, upgradeUrl } from '@shared/utils/dynastyErrors';
 
 const emit = defineEmits(['set-room']);
@@ -205,7 +206,7 @@ function goPerson(id) {
     router.push({ name: 'DynastyPerson', params: { personId: id } });
 }
 
-function add({ role }) {
+function add({ role, bastard = false }) {
     const d = data.value;
     if (!d) return;
     actionError.value = '';
@@ -217,9 +218,21 @@ function add({ role }) {
     }
     if (role === 'father' || role === 'mother') {
         pendingParent = { role, record: person };
+        const otherParentId = role === 'father' ? person.motherId : person.fatherId;
         personDialog.value.open({
             defaults: { houseId: person.houseId, gender: role === 'father' ? 'male' : 'female' },
-            context: { anchor, role, partners: [], labels: labels.value },
+            context: {
+                anchor,
+                role,
+                partners: [],
+                labels: labels.value,
+                excludeIds: [person.id, otherParentId].filter(Boolean),
+                outsideMarriage: isOutsideMarriage({
+                    legitimate: person.legitimate,
+                    otherParentId,
+                    adopted: person.adopted,
+                }),
+            },
             source: 'choose',
         });
         return;
@@ -229,9 +242,17 @@ function add({ role }) {
         const defaults = { houseId: person.houseId };
         if (person.gender === 'male') defaults.fatherId = person.id;
         else if (person.gender === 'female') defaults.motherId = person.id;
+        if (bastard) defaults.legitimate = false;
         personDialog.value.open({
             defaults,
-            context: { anchor, role: 'child', partners: spouses.value, marriages: marriageSpans.value, labels: labels.value },
+            context: {
+                anchor,
+                role: 'child',
+                bastard,
+                partners: spouses.value,
+                marriages: marriageSpans.value,
+                labels: labels.value,
+            },
             source: 'choose',
         });
     }
@@ -270,33 +291,41 @@ function editableFields(record) {
     return out;
 }
 
-async function onPersonSaved(saved) {
+// Sets someone as the parent an "Add father" or "Add mother" button was for.
+// onRefused(parent, reason) returns the message to show when the server says no.
+async function linkParent(parent, onRefused) {
     const pending = pendingParent;
     pendingParent = null;
-    if (pending && saved?.id) {
+    if (pending && parent?.id) {
         const field = pending.role === 'father' ? 'fatherId' : 'motherId';
         try {
-            await store.savePerson({ ...editableFields(pending.record), [field]: saved.id });
+            await store.savePerson({ ...editableFields(pending.record), [field]: parent.id });
         } catch (e) {
-            // The parent was created only to be linked: without the link it is an
-            // orphan using a place in the tree, so it goes again. Read the failure
-            // before deleting, which clears store.error.
+            // Read the failure first: onRefused may call the store, which clears store.error.
             const failure = saveFailure(store, e, 'The parent could not be linked.');
-            const who = saved.name || 'The new parent';
-            let removed = true;
-            try {
-                await store.deletePerson(saved.id);
-            } catch {
-                removed = false;
-            }
-            actionError.value = removed
-                ? `${who} was not added as a parent: ${failure.message}`
-                : `${who} was saved but could not be set as a parent: ${failure.message}`;
+            actionError.value = await onRefused(parent, failure.message);
             actionUpgrade.value = failure.upgrade;
         }
     }
     await refresh();
 }
+
+// A parent created only to be linked is an orphan using a place in the tree without
+// the link, so it goes again.
+const onPersonSaved = (saved) =>
+    linkParent(saved, async (parent, reason) => {
+        const who = parent.name || 'The new parent';
+        try {
+            await store.deletePerson(parent.id);
+        } catch {
+            return `${who} was saved but could not be set as a parent: ${reason}`;
+        }
+        return `${who} was not added as a parent: ${reason}`;
+    });
+
+// Someone picked from a tree was there already, so a refused link leaves them alone.
+const onParentPicked = (picked) =>
+    linkParent(picked, (parent, reason) => `${parent.name || 'That person'} could not be set as a parent: ${reason}`);
 
 async function removePerson() {
     const d = data.value;
