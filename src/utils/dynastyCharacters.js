@@ -21,3 +21,15 @@ export function characterYear(value) {
 
 export const characterId = (c) => c?.ID || c?.id || null;
 export const characterName = (c) => c?.Name || c?.name || '';
+
+/** Every race named on the realm's characters, sorted: suggestions for a race field. */
+export function characterRaceNames(characters) {
+    const names = new Set();
+    Object.values(characters || {}).forEach((c) =>
+        (Array.isArray(c?.Races) ? c.Races : []).forEach((r) => {
+            const n = typeof r === 'string' ? r : r?.name || r?.Name;
+            if (n) names.add(n);
+        })
+    );
+    return [...names].sort();
+}

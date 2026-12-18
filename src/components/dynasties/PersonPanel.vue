@@ -47,6 +47,14 @@
                 <dt>Fertility</dt>
                 <dd>{{ person.barrenSince != null ? `Barren since ${formatYear(person.barrenSince, { abbr })}` : 'Barren' }}</dd>
             </div>
+            <div v-if="dmInfo && person.lifespanPct" class="editor-only">
+                <dt>Lifespan</dt>
+                <dd>{{ person.lifespanPct }}% of their race's lifespan <span class="tag">editors only</span></dd>
+            </div>
+            <div v-if="dmInfo && person.ageAdjust" class="editor-only">
+                <dt>Age adjustment</dt>
+                <dd>{{ ageAdjustText(person.ageAdjust) }} <span class="tag">editors only</span></dd>
+            </div>
             <div v-if="dmInfo && person.willNotMarry" class="editor-only">
                 <dt>Marriage</dt>
                 <dd>Will not marry <span class="tag">editors only</span></dd>
@@ -156,7 +164,7 @@ import { useCharacterStore } from '@shared/stores/character';
 import { useRealmStore } from '@shared/stores/realm';
 import { formatYear } from '@shared/utils/dynastyYears';
 import { lifespanText, legitimacyText, marriageCaption } from '@shared/utils/dynastyLabels';
-import { ancestryText } from '@shared/utils/dynastyAncestry';
+import { ageAdjustText, ancestryText } from '@shared/utils/dynastyAncestry';
 import { characterImageUrl } from '@shared/utils/dynastyCharacters';
 
 const props = defineProps({
@@ -166,7 +174,7 @@ const props = defineProps({
     deletable: { type: Boolean, default: false },
     // Edit, delete, reveal and marriage edits.
     editable: { type: Boolean, default: false },
-    // DM-only details (hidden stats, presumed father, will not marry), shown even when editing is off.
+    // DM-only details (hidden stats, presumed father, will not marry, lifespan, age adjustment), shown even when editing is off.
     dmView: { type: Boolean, default: false },
     legitimacy: { type: String, default: 'unknown' },
     // The linked character has a bio of their own.

@@ -133,7 +133,7 @@
           <span class="material-symbols-outlined">hourglass_bottom</span>
           Lifespans
         </h2>
-        <p class="lifespan-summary">Humans live about {{ humanLifespan }} years. Other races are set as a percentage of that.</p>
+        <p class="lifespan-summary">Humans live about {{ humanLifespan }} years. Other races are set as a percentage of that, or marked as immortal.</p>
         <div v-if="canManageRaces" class="lifespan-form">
           <label for="humanLifespan">Human lifespan (years)</label>
           <div class="lifespan-row">

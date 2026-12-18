@@ -26,6 +26,7 @@
                         Founded by
                         <router-link :to="{ name: 'DynastyPerson', params: { personId: house.founderId } }">{{ founderName }}</router-link>
                     </p>
+                    <p v-if="people.length" class="living-count">{{ livingText }}</p>
                     <p v-if="house.description" class="description">{{ house.description }}</p>
                 </div>
             </section>
@@ -216,6 +217,16 @@ const fullText = computed(() => {
     return cap != null ? `This family is at its limit of ${cap} living members.` : 'This family is at its limit of living members.';
 });
 
+// Everyone on the page with no death year, elders included. Players never see pregnancies or hidden people,
+// so a DM is also told about children on the way, which count toward the family's limit.
+const plural = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+const livingText = computed(() => {
+    const living = people.value.filter((p) => p.died == null);
+    const text = living.length ? plural(living.length, 'living member', 'living members') : 'No living members';
+    const expected = living.filter((p) => p.pregnancy).length;
+    return expected ? `${text} and ${plural(expected, 'child on the way', 'children on the way')}` : text;
+});
+
 const founderName = computed(() => people.value.find((p) => p.id === house.value?.founderId)?.name || 'its founder');
 
 const initial = (name) => (name || '?').trim().charAt(0).toUpperCase() || '?';
@@ -339,6 +350,7 @@ onMounted(() => {
 }
 .founder { margin: 0 0 0.4em; font-size: 0.92rem; }
 .founder a { color: var(--theme-accent); }
+.living-count { margin: 0 0 0.4em; font-size: 0.92rem; color: color-mix(in srgb, var(--theme-text) 70%, transparent); }
 .description { margin: 0; line-height: 1.55; max-width: 65ch; white-space: pre-line; color: color-mix(in srgb, var(--theme-text) 85%, transparent); }
 
 .toolbar { display: flex; flex-wrap: wrap; gap: 0.5em; margin-bottom: 1em; }

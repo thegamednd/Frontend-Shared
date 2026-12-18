@@ -55,7 +55,7 @@
           <div class="col-name">{{ raceItem.RaceName }}</div>
           <div class="col-description" :title="raceItem.ShortDescription || extractShortDesc(raceItem.Content)">
             {{ raceItem.ShortDescription || extractShortDesc(raceItem.Content) }}
-            <span class="lifespan-years">Lives about {{ yearsFor(raceItem) }} years</span>
+            <span class="lifespan-years">{{ lifespanLabel(raceItem) }}</span>
           </div>
           <button class="row-expand-btn" @click="toggleRowExpand(raceItem.ID, $event)" :aria-label="expandedRowId === raceItem.ID ? 'Collapse details' : 'Expand details'">
             <span class="material-symbols-outlined">{{ expandedRowId === raceItem.ID ? 'expand_less' : 'expand_more' }}</span>
@@ -63,7 +63,7 @@
           <div v-if="expandedRowId === raceItem.ID" class="row-detail">
             <span class="row-detail-label">Description:</span>
             {{ raceItem.ShortDescription || extractShortDesc(raceItem.Content) }}
-            <div class="lifespan-years">Lives about {{ yearsFor(raceItem) }} years</div>
+            <div class="lifespan-years">{{ lifespanLabel(raceItem) }}</div>
           </div>
         </div>
       </div>
@@ -158,11 +158,30 @@
                 step="1"
                 placeholder="100"
                 class="form-input"
-                :disabled="formIsHuman"
+                :disabled="formIsHuman || formIsImmortal"
               />
               <small v-if="formIsHuman" class="form-hint">Always 100%. Humans set the baseline.</small>
+              <small v-else-if="formIsImmortal" class="form-hint">Not used while Immortal is ticked.</small>
               <small v-else-if="lifespanError" class="form-hint lifespan-form-error">{{ lifespanError }}</small>
               <small v-else class="form-hint">About {{ formYears }} years. {{ lifespanBlankHint }}</small>
+            </div>
+
+            <div class="form-group">
+              <label class="immortal-check">
+                <input
+                  id="raceImmortal"
+                  v-model="immortalInput"
+                  type="checkbox"
+                  aria-describedby="raceImmortalHint"
+                  :disabled="formIsHuman"
+                />
+                Immortal
+              </label>
+              <small v-if="formIsHuman" id="raceImmortalHint" class="form-hint">Humans can't be immortal.</small>
+              <small v-else id="raceImmortalHint" class="form-hint">
+                Never ages or dies. In Dynasties this covers anyone with a share of this race. The yearly advance skips
+                them, so add their marriages and children by hand.
+              </small>
             </div>
 
             <div class="form-section">
@@ -656,7 +675,7 @@ import { useAccountStore } from '@shared/stores/account';
 import { useRealmStore } from '@shared/stores/realm';
 import {
   DEFAULT_HUMAN_LIFESPAN, isHuman, lifespanPercentOf, expectedYears,
-  toPercentPayload, validPercent
+  isImmortalRace, toPercentPayload, validPercent
 } from '@shared/utils/raceLifespan';
 import DeleteRaceWarning from '@shared/components/dialogs/DeleteRaceWarning.vue';
 import EntryListEditor from '@shared/components/gamingSystem/EntryListEditor.vue';
@@ -771,11 +790,17 @@ const languagesInput = ref('');
 const realmStore = useRealmStore();
 const lifespanInput = ref('');
 const humanLifespan = computed(() => realmStore.activeRealm?.HumanLifespan ?? DEFAULT_HUMAN_LIFESPAN);
-const yearsFor = (raceItem) => expectedYears(humanLifespan.value, lifespanPercentOf(raceItem));
+const lifespanLabel = (raceItem) => isImmortalRace(raceItem)
+  ? 'Immortal'
+  : `Lives about ${expectedYears(humanLifespan.value, lifespanPercentOf(raceItem))} years`;
+const immortalInput = ref(false);
 const formIsHuman = computed(() => isHuman(formData.value.RaceName));
-const lifespanPayload = computed(() => formIsHuman.value ? undefined : toPercentPayload(lifespanInput.value));
+const formIsImmortal = computed(() => immortalInput.value && !formIsHuman.value);
+// An immortal race keeps its stored lifespan, which counts again once Immortal is unticked.
+const lifespanPayload = computed(() =>
+  formIsHuman.value || formIsImmortal.value ? undefined : toPercentPayload(lifespanInput.value));
 const lifespanError = computed(() => {
-  if (formIsHuman.value) return '';
+  if (formIsHuman.value || formIsImmortal.value) return '';
   const n = lifespanPayload.value;
   if (n === undefined) return String(lifespanInput.value ?? '').trim() === '' ? '' : 'Enter a whole number from 10 to 10000.';
   return validPercent(n) ? '' : 'Enter a whole number from 10 to 10000.';
@@ -1001,6 +1026,7 @@ const addNewRace = async () => {
   tagsInput.value = '';
   languagesInput.value = '';
   lifespanInput.value = '';
+  immortalInput.value = false;
   traitsList.value = [];
   abilityScoreIncreases.value = {
     Strength: 0,
@@ -1056,6 +1082,7 @@ const editRace = async (raceItem) => {
   // Initialize helper inputs
   tagsInput.value = (raceData.Tags || []).join(', ');
   lifespanInput.value = raceData.LifespanPercent != null ? String(raceData.LifespanPercent) : '';
+  immortalInput.value = isImmortalRace(raceData);
   languagesInput.value = (raceData.Languages || []).join(', ');
   traitsList.value = normalizeTraits(raceData.Traits);
   abilityScoreIncreases.value = {
@@ -1114,6 +1141,8 @@ const saveRace = async () => {
     };
     // Only include LifespanPercent when a value was entered (never 0 or NaN)
     if (lifespanPayload.value !== undefined) baseData.LifespanPercent = lifespanPayload.value;
+    // Always sent, so unticking it clears a stored true and wins over a template's.
+    baseData.Immortal = formIsImmortal.value;
 
     if (isCreatingOverride.value) {
       // Creating an override of a template race
@@ -1661,6 +1690,24 @@ defineExpose({
 .row-detail .lifespan-years {
   display: block;
   margin: 0.25rem 0 0;
+}
+
+/* Room for five digits: the apps' default number box cuts them off. */
+.form-group #raceLifespan {
+  width: 8rem;
+}
+
+.form-group .immortal-check {
+  align-self: flex-start;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+.immortal-check input {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: 0;
+  accent-color: var(--theme-accent);
 }
 
 .lifespan-form-error {

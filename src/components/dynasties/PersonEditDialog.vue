@@ -8,11 +8,24 @@
 
             <div class="dyn-body">
                 <div v-if="step === 'choose'" class="step">
-                    <p class="hint">Start a new person from scratch, or base them on one of the realm's characters.</p>
+                    <p class="hint">
+                        {{
+                            addingParent
+                                ? "Start a new person from scratch, base them on one of the realm's characters, or pick someone already in a tree."
+                                : "Start a new person from scratch, or base them on one of the realm's characters."
+                        }}
+                    </p>
                     <div class="step-actions">
                         <button type="button" class="btn" @click="chooseNew">New person</button>
                         <button type="button" class="btn" @click="chooseCharacter">From a character</button>
+                        <button v-if="addingParent" type="button" class="btn" @click="step = 'tree'">Already in a tree</button>
                     </div>
+                </div>
+
+                <div v-else-if="step === 'tree'" class="step">
+                    <p class="hint">Find the {{ context.role }} by name.</p>
+                    <PersonPicker :exclude-ids="context.excludeIds || []" @picked="onExistingPicked" @cancel="step = 'choose'" />
+                    <button type="button" class="link-btn back" @click="step = 'choose'">Back</button>
                 </div>
 
                 <div v-else-if="step === 'character'" class="step">
@@ -65,6 +78,59 @@
                     </div>
 
                     <fieldset class="group">
+                        <legend>Race</legend>
+                        <p v-if="parentMix && !ancestryManual && !form.adopted" class="hint">
+                            Worked out from the parents. Change any share to set it yourself.
+                        </p>
+                        <p v-else-if="parentMixDiffers" class="hint">
+                            Set by hand.
+                            <button type="button" class="link-btn" @click="useParentMix">
+                                Use the parents' mix ({{ ancestryText(parentMix) }})
+                            </button>
+                        </p>
+                        <p v-else-if="!enteredAncestry.length && form.characterId" class="hint">
+                            Leave this empty to take the character's races.
+                        </p>
+                        <div v-for="(row, i) in form.ancestry" :key="row.key" class="ancestry-row">
+                            <input
+                                v-model="row.race"
+                                type="text"
+                                autocomplete="off"
+                                :list="`${formId}-races`"
+                                placeholder="Race"
+                                :aria-label="`Race ${i + 1}`"
+                                @input="ancestryManual = true"
+                                @change="pickRace(row)"
+                            />
+                            <span class="share">
+                                <input
+                                    v-model="row.share"
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step="any"
+                                    inputmode="decimal"
+                                    :aria-label="`Race ${i + 1} percentage`"
+                                    @input="ancestryManual = true"
+                                />
+                                <span aria-hidden="true">%</span>
+                            </span>
+                            <button type="button" class="remove-btn" :aria-label="`Remove race ${i + 1}`" @click="removeAncestryRow(i)">
+                                &times;
+                            </button>
+                        </div>
+                        <datalist :id="`${formId}-races`">
+                            <option v-for="r in raceSuggestions" :key="r" :value="r" />
+                        </datalist>
+                        <button type="button" class="link-btn" @click="addAncestryRow">+ Add a race</button>
+                        <p v-if="ancestryError" class="field-error">{{ ancestryError }}</p>
+                        <p v-else-if="ancestryNote" class="hint">{{ ancestryNote }}</p>
+                        <p v-else-if="!enteredAncestry.length && !form.characterId" class="hint">
+                            Picking one race makes it 100%. For a mixed ancestry, add another race and share out the total.
+                        </p>
+                    </fieldset>
+
+                    <fieldset class="group">
                         <legend>Dates</legend>
                         <div v-for="f in yearFields" :key="f.key" class="field">
                             <label :for="`${formId}-${f.key}`">{{ f.label }}</label>
@@ -101,9 +167,69 @@
                             Born is required. Use a minus sign for years before {{ abbr }} 1. Leave Died blank if they're
                             still alive.
                             <template v-if="form.willNotMarry"> Only editors see Will not marry.</template>
+                            <template v-if="form.willNotMarry && context?.outsideMarriage">
+                                It starts ticked because their child was born outside marriage, and the yearly advance
+                                could otherwise marry them off. Untick it if they should marry.
+                            </template>
                             <template v-if="form.adopted"> The father and mother below are adoptive parents, so they pass nothing on.</template>
                             <template v-if="form.barren"> Leave Barren since blank if they were barren all their life.</template>
                         </p>
+                    </fieldset>
+
+                    <fieldset class="group">
+                        <legend>Lifespan</legend>
+                        <p class="hint">Only editors see these.</p>
+                        <div class="field">
+                            <label :for="`${formId}-lifespan-pct`">Lifespan percentage</label>
+                            <div class="year-row">
+                                <input
+                                    :id="`${formId}-lifespan-pct`"
+                                    v-model="form.lifespanPct"
+                                    data-field="lifespanPct"
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    :max="MAX_LIFESPAN_PCT"
+                                    inputmode="decimal"
+                                    placeholder="100"
+                                    autocomplete="off"
+                                    :aria-invalid="!!pctError"
+                                    :aria-describedby="`${formId}-lifespan-pct-hint`"
+                                />
+                                <span class="abbr">%</span>
+                            </div>
+                            <p v-if="pctError" class="field-error">{{ pctError }}</p>
+                            <p :id="`${formId}-lifespan-pct-hint`" class="hint">
+                                Multiplies their race's lifespan: 200 lives twice as long, 50 half as long. Leave it blank
+                                for a normal life.
+                            </p>
+                        </div>
+                        <div class="field">
+                            <label :for="`${formId}-age-adjust`">Age adjustment</label>
+                            <div class="year-row">
+                                <!-- No inputmode: the iPhone number pad it brings up has no minus sign. -->
+                                <input
+                                    :id="`${formId}-age-adjust`"
+                                    v-model="form.ageAdjust"
+                                    data-field="ageAdjust"
+                                    type="number"
+                                    step="1"
+                                    :min="-MAX_AGE_ADJUST"
+                                    :max="MAX_AGE_ADJUST"
+                                    placeholder="0"
+                                    autocomplete="off"
+                                    :aria-invalid="!!ageError"
+                                    :aria-describedby="`${formId}-age-adjust-hint`"
+                                />
+                                <span class="abbr">years</span>
+                            </div>
+                            <p v-if="ageError" class="field-error">{{ ageError }}</p>
+                            <p :id="`${formId}-age-adjust-hint`" class="hint">
+                                Years added by unnatural means. A positive number ages them early, so they die sooner. A
+                                negative number extends their life, though never back into childhood. The age shown
+                                doesn't change.
+                            </p>
+                        </div>
                     </fieldset>
 
                     <fieldset class="group">
@@ -122,13 +248,18 @@
                             />
                         </div>
                         <div class="field">
-                            <label :for="`${formId}-legit`">Legitimate</label>
-                            <select :id="`${formId}-legit`" v-model="form.legitimate" class="narrow" :disabled="form.unknownBastard">
-                                <option value="auto">Auto</option>
-                                <option value="yes">Yes</option>
-                                <option value="no">No</option>
+                            <label :for="`${formId}-birth`">Birth</label>
+                            <select
+                                :id="`${formId}-birth`"
+                                v-model="form.legitimate"
+                                :aria-describedby="`${formId}-birth-hint`"
+                                :disabled="form.unknownBastard"
+                            >
+                                <option value="auto">Work it out from the marriage</option>
+                                <option value="yes">Born in wedlock</option>
+                                <option value="no">Bastard</option>
                             </select>
-                            <p class="hint">{{ legitimacyHelp }}</p>
+                            <p :id="`${formId}-birth-hint`" class="hint">{{ birthHelp }}</p>
                         </div>
                         <div v-if="canAddUnknownBastard" class="field">
                             <label class="check">
@@ -138,62 +269,13 @@
                                     :aria-describedby="`${formId}-bastard-hint`"
                                     @change="form.unknownBastard && (form.legitimate = 'no')"
                                 />
-                                Unknown bastard child
+                                The family doesn't know about this child
                             </label>
                             <p :id="`${formId}-bastard-hint`" class="hint">
-                                The family doesn't know this child exists. Players won't see them until you reveal them.
-                                The child needs a father or a mother.
+                                Keeps a bastard secret: players won't see them until you reveal them. The child needs a
+                                father or a mother. Leave this unticked if the family knows.
                             </p>
                         </div>
-                    </fieldset>
-
-                    <fieldset class="group">
-                        <legend>Ancestry</legend>
-                        <p v-if="parentMix && !ancestryManual && !form.adopted" class="hint">
-                            Worked out from the parents. Change any share to set it yourself.
-                        </p>
-                        <p v-else-if="parentMixDiffers" class="hint">
-                            Set by hand.
-                            <button type="button" class="link-btn" @click="useParentMix">
-                                Use the parents' mix ({{ ancestryText(parentMix) }})
-                            </button>
-                        </p>
-                        <p v-else-if="!form.ancestry.length && form.characterId" class="hint">
-                            Leave this empty to take the character's races.
-                        </p>
-                        <div v-for="(row, i) in form.ancestry" :key="row.key" class="ancestry-row">
-                            <input
-                                v-model="row.race"
-                                type="text"
-                                autocomplete="off"
-                                :list="`${formId}-races`"
-                                placeholder="Race"
-                                :aria-label="`Race ${i + 1}`"
-                                @input="ancestryManual = true"
-                            />
-                            <span class="share">
-                                <input
-                                    v-model="row.share"
-                                    type="number"
-                                    min="0"
-                                    max="100"
-                                    step="any"
-                                    inputmode="decimal"
-                                    :aria-label="`Race ${i + 1} percentage`"
-                                    @input="ancestryManual = true"
-                                />
-                                <span aria-hidden="true">%</span>
-                            </span>
-                            <button type="button" class="remove-btn" :aria-label="`Remove race ${i + 1}`" @click="removeAncestryRow(i)">
-                                &times;
-                            </button>
-                        </div>
-                        <datalist :id="`${formId}-races`">
-                            <option v-for="r in raceSuggestions" :key="r" :value="r" />
-                        </datalist>
-                        <button type="button" class="link-btn" @click="addAncestryRow">+ Add a race</button>
-                        <p v-if="ancestryError" class="field-error">{{ ancestryError }}</p>
-                        <p v-else-if="ancestryNote" class="hint">{{ ancestryNote }}</p>
                     </fieldset>
 
                     <fieldset class="group">
@@ -211,6 +293,26 @@
                         </div>
                         <button type="button" class="link-btn" @click="form.titles.push(titleRow())">+ Add a title</button>
                     </fieldset>
+
+                    <div class="field">
+                        <label :for="`${formId}-name-order`">Name order</label>
+                        <select
+                            :id="`${formId}-name-order`"
+                            v-model="form.nameOrder"
+                            data-field="nameOrder"
+                            :aria-describedby="`${formId}-name-order-hint`"
+                        >
+                            <option value="inherit">Inherit</option>
+                            <option value="familyFirst">Family name first</option>
+                            <option value="familyLast">Family name last</option>
+                        </select>
+                        <p :id="`${formId}-name-order-hint`" class="hint">
+                            How the yearly advance reads this name and writes the names of their children and new
+                            spouse. Inherit follows the father, or the mother if there's no father, and otherwise the
+                            house. Couples share one order: changing it here changes it for their current spouse, and a
+                            wife takes her husband's when they marry.
+                        </p>
+                    </div>
 
                     <div class="field">
                         <label :for="`${formId}-cause`">Cause of death</label>
@@ -259,7 +361,7 @@
                         v-if="context?.role === 'child'"
                         type="button"
                         class="btn"
-                        :disabled="saving || hasYearError"
+                        :disabled="saving || hasYearError || !!ageError || !!pctError"
                         @click="save(true)"
                     >
                         Save and add another
@@ -282,16 +384,29 @@ import { useCharacterStore } from '@shared/stores/character';
 import { useRealmStore } from '@shared/stores/realm';
 import { useUserStore } from '@shared/stores/user';
 import { toSignedYear } from '@shared/utils/dynastyYears';
+import { isOutsideMarriage } from '@shared/utils/dynastyBirth';
 import { legitimacyText } from '@shared/utils/dynastyLabels';
-import { ancestryText, mixAncestry, normalizeAncestry } from '@shared/utils/dynastyAncestry';
-import { characterName, characterYear } from '@shared/utils/dynastyCharacters';
+import {
+    MAX_AGE_ADJUST,
+    MAX_LIFESPAN_PCT,
+    ageAdjustError,
+    ageAdjustValue,
+    lifespanPctError,
+    lifespanPctValue,
+    ancestryText,
+    mixAncestry,
+    normalizeAncestry,
+} from '@shared/utils/dynastyAncestry';
+import { characterName, characterRaceNames, characterYear } from '@shared/utils/dynastyCharacters';
 import { saveFailure, upgradeUrl } from '@shared/utils/dynastyErrors';
 
 const upgradeHref = upgradeUrl();
 import PersonSourceField from './PersonSourceField.vue';
+import PersonPicker from './PersonPicker.vue';
 import CharacterPicker from './CharacterPicker.vue';
 
-const emit = defineEmits(['saved', 'saved-another']);
+// picked: someone already in a tree was chosen as the father or mother; nothing was saved.
+const emit = defineEmits(['saved', 'saved-another', 'picked']);
 const dynastiesStore = useDynastiesStore();
 const characterStore = useCharacterStore();
 const realmStore = useRealmStore();
@@ -332,7 +447,8 @@ const saving = ref(false);
 const failure = ref(null);
 const labels = ref({});
 const pickerCharacterId = ref(null);
-// Which screen shows: 'choose' (new or character), 'character' (pick one), 'form'.
+// Which screen shows: 'choose' (how to add them), 'character' (pick a character),
+// 'tree' (pick a parent already in a tree), 'form'.
 const step = ref('form');
 // How the caller opened the dialog: 'new', 'character' or 'choose'.
 const startedFrom = ref('new');
@@ -343,8 +459,13 @@ const houseTouched = ref(false);
 const bornTouched = ref(false);
 let nestedFor = null;
 
+// The form is for someone's father or mother, not for a child.
+const addingParent = computed(() => !editing.value && ['father', 'mother'].includes(context.value?.role));
+
 // Only editors (DMs and administrators) can add a hidden child; the server checks too.
-const canAddUnknownBastard = computed(() => !editing.value && (userStore.isDM || userStore.isAdmin));
+const canAddUnknownBastard = computed(
+    () => !editing.value && !addingParent.value && (userStore.isDM || userStore.isAdmin)
+);
 
 const form = reactive(blankForm());
 
@@ -368,6 +489,9 @@ function blankForm() {
         willNotMarry: false,
         adopted: false,
         unknownBastard: false,
+        ageAdjust: '',
+        lifespanPct: '',
+        nameOrder: 'inherit',
         ancestry: [],
     };
 }
@@ -396,6 +520,18 @@ const rowsFrom = (ancestry) =>
         .sort((a, b) => b[1] - a[1])
         .map(([race, share]) => ancestryRow(race, share));
 
+// The form always opens with a race to fill in; a row left untouched is ignored.
+const startingRows = (ancestry) => {
+    const rows = rowsFrom(ancestry);
+    return rows.length ? rows : [ancestryRow()];
+};
+
+// Picking the only race means all of it, unless a share was already typed.
+function pickRace(row) {
+    ancestryManual.value = true;
+    if (form.ancestry.length === 1 && row.race.trim() && String(row.share).trim() === '') row.share = '100';
+}
+
 function addAncestryRow() {
     form.ancestry.push(ancestryRow());
     ancestryManual.value = true;
@@ -413,17 +549,9 @@ function useParentMix() {
 }
 
 // Suggestions: every race on the realm's characters and in the current mix.
-const raceSuggestions = computed(() => {
-    const names = new Set();
-    Object.values(characterStore.characters || {}).forEach((c) =>
-        (Array.isArray(c.Races) ? c.Races : []).forEach((r) => {
-            const n = typeof r === 'string' ? r : r?.name || r?.Name;
-            if (n) names.add(n);
-        })
-    );
-    Object.keys(parentMix.value || {}).forEach((n) => names.add(n));
-    return [...names].sort();
-});
+const raceSuggestions = computed(() =>
+    [...new Set([...characterRaceNames(characterStore.characters), ...Object.keys(parentMix.value || {})])].sort()
+);
 
 const enteredAncestry = computed(() => form.ancestry.filter((r) => r.race.trim() || String(r.share).trim() !== ''));
 
@@ -492,7 +620,7 @@ watch(
     () => form.adopted,
     (adopted) => {
         if (ancestryManual.value) return;
-        if (adopted) form.ancestry = [];
+        if (adopted) form.ancestry = startingRows(null);
         else refreshParentMix();
     }
 );
@@ -529,6 +657,9 @@ const errors = computed(() => {
     };
 });
 
+const ageError = computed(() => ageAdjustError(form.ageAdjust));
+const pctError = computed(() => lifespanPctError(form.lifespanPct));
+
 // A linked character can supply the birth year, so Born may stay blank then.
 const bornMissing = computed(() => isBlank(form.born) && !(form.characterId && !editing.value));
 
@@ -558,7 +689,11 @@ function resolveAutoLegitimacy({ fatherId, motherId, born, anchorId, marriages }
     return covered ? 'yes' : 'no';
 }
 
-const legitimacyHelp = computed(() => {
+const birthHelp = computed(() => {
+    if (form.legitimate === 'no') {
+        return 'Born outside marriage, whoever either parent is married to. Leave the other parent empty if unknown.';
+    }
+    if (form.legitimate === 'yes') return 'Counts as born in wedlock, whatever the marriages say.';
     const ctx = context.value;
     const resolved =
         ctx?.role === 'child'
@@ -570,8 +705,13 @@ const legitimacyHelp = computed(() => {
                   marriages: ctx.marriages,
               })
             : null;
-    if (!resolved) return 'Auto decides from whether the parents were married when the child was born.';
-    return `On Auto, this comes out as ${legitimacyText(resolved).toLowerCase()}.`;
+    if (!resolved) {
+        return 'Goes by whether the parents were married when the child was born. If a parent is missing, choose for yourself.';
+    }
+    if (resolved === 'unknown') {
+        return 'This comes out as legitimacy unknown. If they were born outside marriage, choose Bastard.';
+    }
+    return `This comes out as ${legitimacyText(resolved).toLowerCase()}.`;
 });
 
 // ---- Headings and parents ----
@@ -579,7 +719,7 @@ const legitimacyHelp = computed(() => {
 const heading = computed(() => {
     if (editing.value) return `Edit ${editing.value.name}`;
     const role = context.value?.role;
-    if (role === 'child') return 'Add a child';
+    if (role === 'child') return context.value.bastard ? 'Add a bastard child' : 'Add a child';
     if (role === 'father') return 'Add a father';
     if (role === 'mother') return 'Add a mother';
     if (role === 'spouse') return 'Add a spouse';
@@ -601,6 +741,8 @@ function excludeFor(slot) {
 function suggestionsFor(slot) {
     const ctx = context.value;
     if (!ctx || ctx.role !== 'child' || !anchorSlot.value) return [];
+    // A bastard's other parent is seldom the spouse, who can still be found under "Already in a tree".
+    if (form.legitimate === 'no') return [];
     return anchorSlot.value !== slot ? ctx.partners || [] : [];
 }
 
@@ -667,7 +809,10 @@ function fill(person, defaults) {
     form.barrenSince = yearText(src.barrenSince);
     form.willNotMarry = src.willNotMarry === true;
     form.adopted = src.adopted === true;
-    form.ancestry = rowsFrom(src.ancestry);
+    form.ageAdjust = src.ageAdjust ? String(src.ageAdjust) : '';
+    form.lifespanPct = src.lifespanPct ? String(src.lifespanPct) : '';
+    form.nameOrder = src.nameOrder || 'inherit';
+    form.ancestry = startingRows(src.ancestry);
     ancestryManual.value = Object.keys(src.ancestry || {}).length > 0;
     parentMix.value = null;
     refreshParentMix();
@@ -705,7 +850,9 @@ function firstStep(person, defaults, source) {
  * Opens the dialog.
  * person: the record to edit, or null to add one.
  * defaults: starting values for a new person (houseId, fatherId, characterId, ...).
- * context: { role: 'child' | 'father' | 'mother' | 'spouse', anchor, partners, marriages, labels }.
+ * context: { role: 'child' | 'father' | 'mother' | 'spouse', anchor, partners, marriages, labels,
+ *   bastard (a child's Birth starts on Bastard), outsideMarriage (a parent's child was born outside marriage),
+ *   excludeIds (people who may not be picked as the parent) }.
  * source: 'new' (straight to the form), 'character' (pick a character first) or 'choose'.
  */
 function open({ person = null, defaults = {}, context: ctx = null, source = 'new' } = {}) {
@@ -716,6 +863,8 @@ function open({ person = null, defaults = {}, context: ctx = null, source = 'new
     if (!person) {
         if (ctx?.role === 'father' && form.gender === 'unknown') form.gender = 'male';
         if (ctx?.role === 'mother' && form.gender === 'unknown') form.gender = 'female';
+        // The yearly advance would treat them as one of the house and could marry them off.
+        if (ctx?.outsideMarriage) form.willNotMarry = true;
     }
     anchorSlot.value = person ? null : pickAnchorSlot(defaults);
     applyAnchorSlot();
@@ -737,6 +886,11 @@ function open({ person = null, defaults = {}, context: ctx = null, source = 'new
 function chooseNew() {
     step.value = 'form';
     nextTick(() => nameRef.value?.focus());
+}
+
+function onExistingPicked(person) {
+    emit('picked', person);
+    dialogRef.value?.close();
 }
 
 function chooseCharacter() {
@@ -788,7 +942,18 @@ async function openNested(slot, defaults, source) {
     nestedFor = slot;
     nestedMounted.value = true;
     await nextTick();
-    nestedRef.value?.open({ defaults, source });
+    nestedRef.value?.open({
+        defaults,
+        source,
+        context: {
+            role: slot,
+            outsideMarriage: isOutsideMarriage({
+                legitimate: { yes: true, no: false }[form.legitimate],
+                otherParentId: slot === 'father' ? form.motherId : form.fatherId,
+                adopted: form.adopted,
+            }),
+        },
+    });
 }
 
 function parentDefaults(slot) {
@@ -834,6 +999,9 @@ function buildPayload() {
         barrenSince: form.barren ? parseYear(form.barrenSince).year : null,
         willNotMarry: form.willNotMarry,
         adopted: form.adopted,
+        ageAdjust: ageAdjustValue(form.ageAdjust),
+        lifespanPct: lifespanPctValue(form.lifespanPct),
+        nameOrder: form.nameOrder,
         ancestry: enteredAncestry.value.length
             ? Object.fromEntries(enteredAncestry.value.map((r) => [r.race.trim(), Number(r.share)]))
             : null,
@@ -852,6 +1020,10 @@ async function save(another) {
     bornTouched.value = true;
     if (hasYearError.value) {
         failure.value = { message: 'Fix the dates marked above first.' };
+        return;
+    }
+    if (pctError.value || ageError.value) {
+        failure.value = { message: 'Fix the lifespan fields above first.' };
         return;
     }
     if (ancestryError.value) {
@@ -904,8 +1076,8 @@ defineExpose({ open });
 .step { display: flex; flex-direction: column; gap: 0.75em; }
 .step-actions { display: flex; flex-wrap: wrap; gap: 0.5em; }
 .back { align-self: flex-start; }
+.year-row input[type='number'] { width: 7em; flex: none; }
 .flag-row { display: flex; flex-wrap: wrap; gap: 0.5em 1.25em; margin-bottom: 0.75em; }
-.narrow { max-width: 12em; }
 .ancestry-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 6.5em 2.5em;

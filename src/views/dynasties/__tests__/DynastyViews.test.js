@@ -115,6 +115,81 @@ describe('DynastyPerson adding a parent', () => {
     });
 });
 
+describe('DynastyPerson picking a parent already in a tree', () => {
+    async function pickMother(store) {
+        params = { personId: 'p1' };
+        seed(store);
+        store.fetchPerson = vi.fn(async () => ({ ...hourglass, person: { ...person, fatherId: 'p0' } }));
+        store.deletePerson = vi.fn(async () => {});
+        const w = mount(DynastyPerson, { global: { stubs } });
+        await flushPromises();
+        w.findComponent(Hourglass).vm.$emit('add', { role: 'mother' });
+        await flushPromises();
+        w.findComponent(PersonEditDialog).vm.$emit('picked', { id: 'p7', name: 'Bella' });
+        await flushPromises();
+        return w;
+    }
+
+    it('links them and keeps the rest of the record', async () => {
+        const store = useDynastiesStore();
+        store.savePerson = vi.fn(async (p) => p);
+        await pickMother(store);
+        expect(store.savePerson).toHaveBeenCalledTimes(1);
+        expect(store.savePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1', fatherId: 'p0', motherId: 'p7' }));
+    });
+
+    it('never deletes them when the link is refused', async () => {
+        const store = useDynastiesStore();
+        store.savePerson = vi.fn(async () => {
+            store.error = { code: 'GENERATION_LIMIT', message: 'A family tree can hold at most 3 generations', upgrade: true };
+            throw new Error('409');
+        });
+        const w = await pickMother(store);
+        expect(store.deletePerson).not.toHaveBeenCalled();
+        const err = w.find('.action-error');
+        expect(err.text()).toContain('Bella could not be set as a parent: A family tree can hold at most 3 generations');
+        expect(err.find('a').exists()).toBe(true);
+    });
+});
+
+describe('DynastyPerson adding a bastard child', () => {
+    async function open(record, button) {
+        params = { personId: 'p1' };
+        const store = useDynastiesStore();
+        seed(store);
+        store.fetchPerson = vi.fn(async () => ({ ...hourglass, person: record }));
+        const w = mount(DynastyPerson, { global: { stubs }, attachTo: document.body });
+        await flushPromises();
+        await w.findAll('button').find((b) => b.text() === button).trigger('click');
+        const dialog = w.find('.person-dialog');
+        await dialog.findAll('button').find((b) => b.text() === 'New person').trigger('click');
+        await flushPromises();
+        return dialog;
+    }
+
+    it('opens the child form on Bastard, with this person as the parent', async () => {
+        const dialog = await open(person, '+ Add bastard child');
+        expect(dialog.find('h3').text()).toBe('Add a bastard child');
+        expect(dialog.find('select[id$="-birth"]').element.value).toBe('no');
+        expect(dialog.find('.chosen-name').text()).toBe('Edda');
+    });
+
+    it('leaves the ordinary child form on the marriage', async () => {
+        const dialog = await open(person, '+ Add child');
+        expect(dialog.find('h3').text()).toBe('Add a child');
+        expect(dialog.find('select[id$="-birth"]').element.value).toBe('auto');
+    });
+
+    it.each([[{ fatherId: 'p0' }, true], [{}, false], [{ fatherId: 'p0', legitimate: true }, false]])(
+        'starts a new mother for %o with Will not marry: %s',
+        async (extra, ticked) => {
+            const dialog = await open({ ...person, ...extra }, '+ Add mother');
+            const box = dialog.findAll('label.check').find((l) => l.text().includes('Will not marry')).find('input');
+            expect(box.element.checked).toBe(ticked);
+        }
+    );
+});
+
 describe('DynastyPerson on a frozen tree, as a DM', () => {
     it('hides marriage edits and Edit but keeps the DM-only details', async () => {
         params = { personId: 'p1' };
@@ -231,6 +306,42 @@ describe('DynastyHouse', () => {
         await flushPromises();
         expect(w.find('.elders').text()).toContain('Old Brannoc');
         expect(w.text().split('Old Brannoc')).toHaveLength(2);
+    });
+
+    it('counts the living members, the elders among them, for everyone', async () => {
+        role = { isDM: false, isAdmin: false };
+        params = { houseId: 'h1' };
+        const store = useDynastiesStore();
+        seed(store);
+        const P = (id, extra = {}) => ({ id, name: id, houseId: 'h1', gender: 'male', born: 200, titles: [], ...extra });
+        const elder = P('elder');
+        const show = async (people, elders = []) => {
+            store.fetchHouse = vi.fn(async () => { store.house = { ...page, people, elders }; });
+            const w = mount(DynastyHouse, { global: { stubs } });
+            await flushPromises();
+            return w.find('.living-count').exists() ? w.find('.living-count').text() : null;
+        };
+        expect(await show([P('a'), P('b'), P('dead', { died: 240 }), elder], [elder])).toBe('3 living members');
+        expect(await show([P('a')])).toBe('1 living member');
+        expect(await show([P('dead', { died: 240 })])).toBe('No living members');
+        expect(await show([])).toBeNull();
+    });
+
+    it('tells a DM about children on the way, which count toward the limit', async () => {
+        params = { houseId: 'h1' };
+        const store = useDynastiesStore();
+        seed(store);
+        const P = (id, extra = {}) => ({ id, name: id, houseId: 'h1', gender: 'female', born: 200, titles: [], ...extra });
+        const show = async (people) => {
+            store.fetchHouse = vi.fn(async () => { store.house = { ...page, people }; });
+            const w = mount(DynastyHouse, { global: { stubs } });
+            await flushPromises();
+            return w.find('.living-count').text();
+        };
+        expect(await show([P('a', { pregnancy: { conceived: 249 } }), P('b')])).toBe('2 living members and 1 child on the way');
+        expect(await show([P('a', { pregnancy: {} }), P('b', { pregnancy: {} })])).toBe('2 living members and 2 children on the way');
+        // A pregnancy left on someone who has since died is not counted: the next advance ends it.
+        expect(await show([P('a', { died: 240, pregnancy: {} })])).toBe('No living members');
     });
 
     it('has no Elders row when there are none', async () => {

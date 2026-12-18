@@ -9,6 +9,11 @@ export function isHuman(name) {
     return typeof name === 'string' && name.trim().toLowerCase() === 'human';
 }
 
+// An immortal race never ages or dies, whatever lifespan is stored. Humans are the baseline, so they never are.
+export function isImmortalRace(race) {
+    return race?.Immortal === true && !isHuman(race.RaceName);
+}
+
 export function lifespanPercentOf(race) {
     if (!race || isHuman(race.RaceName)) return 100;
     const n = Number(race.LifespanPercent);

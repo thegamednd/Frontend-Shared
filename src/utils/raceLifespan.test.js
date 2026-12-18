@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
     DEFAULT_HUMAN_LIFESPAN, isHuman, lifespanPercentOf, expectedYears,
-    toPercentPayload, validPercent, validHumanLifespan,
+    isImmortalRace, toPercentPayload, validPercent, validHumanLifespan,
 } from './raceLifespan';
 
 describe('raceLifespan', () => {
@@ -41,5 +41,15 @@ describe('raceLifespan', () => {
         expect(validHumanLifespan(19)).toBe(false);
         expect(validHumanLifespan(501)).toBe(false);
         expect(validHumanLifespan(NaN)).toBe(false);
+    });
+});
+
+describe('isImmortalRace', () => {
+    it('is only for races marked so, and never Human', () => {
+        expect(isImmortalRace({ RaceName: 'Demi-God', Immortal: true })).toBe(true);
+        expect(isImmortalRace({ RaceName: 'Elf', Immortal: false })).toBe(false);
+        expect(isImmortalRace({ RaceName: 'Elf' })).toBe(false);
+        expect(isImmortalRace({ RaceName: 'Human', Immortal: true })).toBe(false);
+        expect(isImmortalRace(null)).toBe(false);
     });
 });
