@@ -5,7 +5,7 @@ import {
 } from './raceLifespan';
 
 describe('raceLifespan', () => {
-    it('defaults human lifespan to 62', () => expect(DEFAULT_HUMAN_LIFESPAN).toBe(62));
+    it('defaults human lifespan to 65', () => expect(DEFAULT_HUMAN_LIFESPAN).toBe(65));
     it('computes expected years', () => {
         expect(expectedYears(62, 400)).toBe(248);
         expect(expectedYears(62, 100)).toBe(62);

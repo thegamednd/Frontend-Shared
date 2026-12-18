@@ -68,14 +68,15 @@ describe('RacesCRUD lifespan', () => {
         expect(put.mock.calls[0][1].LifespanPercent).toBe(300);
     });
 
-    it('sends no LifespanPercent key when cleared', async () => {
+    it('will not save a race whose lifespan was cleared', async () => {
         const w = await setup();
         await openRace(w, 'Elf');
         await w.find('#raceLifespan').setValue('');
+        expect(w.text()).toContain('Required. 100 is a human lifespan, about 80 years.');
+        expect(w.find('button.btn-primary').attributes('disabled')).toBeDefined();
         await w.find('button.btn-primary').trigger('click');
         await flushPromises();
-        expect(put).toHaveBeenCalledTimes(1);
-        expect('LifespanPercent' in put.mock.calls[0][1]).toBe(false);
+        expect(put).not.toHaveBeenCalled();
     });
 
     it('disables the input for Human', async () => {
@@ -86,10 +87,10 @@ describe('RacesCRUD lifespan', () => {
         expect(w.text()).toContain('Always 100%');
     });
 
-    it('override with a blank field carries the template value', async () => {
+    it('a custom version opens with the template value and sends it', async () => {
         const w = await setup();
         await openRace(w, 'Dwarf');
-        await w.find('#raceLifespan').setValue('');
+        expect(w.find('#raceLifespan').element.value).toBe('400');
         await w.find('button.btn-primary').trigger('click');
         await flushPromises();
         expect(post).toHaveBeenCalledTimes(1);
@@ -106,14 +107,11 @@ describe('RacesCRUD lifespan', () => {
         expect(post.mock.calls[0][1].LifespanPercent).toBe(250);
     });
 
-    it('blank field on a race with a stored value keeps-current hint and years from the stored value', async () => {
+    it('shows the years the stored value gives', async () => {
         const w = await setup(62);
         await openRace(w, 'Dwarf');
-        await w.find('#raceLifespan').setValue('');
-        const text = w.text();
-        expect(text).toContain('Leave blank to keep the current value.');
-        expect(text).not.toContain('Leave blank for 100%.');
-        expect(text).toContain('About 248 years');
+        expect(w.text()).toContain('About 248 years');
+        expect(w.text()).not.toContain('Leave blank');
     });
 
     it('typed value drives the preview', async () => {
@@ -123,13 +121,32 @@ describe('RacesCRUD lifespan', () => {
         expect(w.text()).toContain('About 124 years');
     });
 
-    it('new race shows the 100% hint and 62 years', async () => {
+    it('a new race must be given a lifespan before it can be created', async () => {
         const w = await setup(62);
         await w.find('.add-btn').trigger('click');
         await flushPromises();
-        const text = w.text();
-        expect(text).toContain('Leave blank for 100%.');
-        expect(text).toContain('About 62 years');
+        await w.find('#raceName').setValue('Kenku');
+        expect(w.text()).toContain('Required. 100 is a human lifespan, about 62 years.');
+        expect(w.find('#raceLifespan').attributes('required')).toBeDefined();
+        expect(w.find('button.btn-primary').attributes('disabled')).toBeDefined();
+        await w.find('#raceLifespan').setValue('90');
+        expect(w.text()).toContain('About 56 years');
+        expect(w.find('button.btn-primary').attributes('disabled')).toBeUndefined();
+        await w.find('button.btn-primary').trigger('click');
+        await flushPromises();
+        expect(post.mock.calls[0][1]).toMatchObject({ RaceName: 'Kenku', LifespanPercent: 90 });
+    });
+
+    it('a new immortal race needs no lifespan, and Human never does', async () => {
+        const w = await setup();
+        await w.find('.add-btn').trigger('click');
+        await flushPromises();
+        await w.find('#raceName').setValue('Titan');
+        await w.find('#raceImmortal').setValue(true);
+        expect(w.find('button.btn-primary').attributes('disabled')).toBeUndefined();
+        await w.find('#raceImmortal').setValue(false);
+        await w.find('#raceName').setValue('Human');
+        expect(w.find('button.btn-primary').attributes('disabled')).toBeUndefined();
     });
 });
 
@@ -174,8 +191,9 @@ describe('RacesCRUD immortal', () => {
         await openRace(w, 'Titan');
         expect(w.find('#raceImmortal').element.checked).toBe(true);
         await w.find('#raceImmortal').setValue(false);
+        await w.find('#raceLifespan').setValue('500');
         await save(w);
-        expect(post.mock.calls[0][1]).toMatchObject({ Replaces: 't', Immortal: false });
+        expect(post.mock.calls[0][1]).toMatchObject({ Replaces: 't', Immortal: false, LifespanPercent: 500 });
     });
 
     it('Human cannot be immortal', async () => {

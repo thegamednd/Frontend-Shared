@@ -1,5 +1,5 @@
 // Race lifespans are stored as a percentage of the realm's human lifespan.
-export const DEFAULT_HUMAN_LIFESPAN = 62;
+export const DEFAULT_HUMAN_LIFESPAN = 65;
 export const MIN_PERCENT = 10;
 export const MAX_PERCENT = 10000;
 export const MIN_HUMAN_LIFESPAN = 20;

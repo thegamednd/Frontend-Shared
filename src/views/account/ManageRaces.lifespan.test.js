@@ -55,7 +55,7 @@ describe('ManageRaces lifespan seeding', () => {
         realmStore.realms = {};
         const wrapper = mount(ManageRaces, { global: { plugins: [pinia], mocks: { $router: { back: vi.fn() } } } });
         await flushPromises();
-        expect(wrapper.find('#humanLifespan').element.value).toBe('62');
+        expect(wrapper.find('#humanLifespan').element.value).toBe('65');
         realmStore.realms = { r1: { RealmID: 'r1', HumanLifespan: 80 } };
         await flushPromises();
         expect(wrapper.find('#humanLifespan').element.value).toBe('80');
