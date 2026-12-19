@@ -20,7 +20,7 @@ export default defineConfig({
             { find: /^ckeditor5$/, replacement: path.resolve(__dirname, './src/test/stubs/ckeditor5.js') },
             { find: /^@ckeditor\/ckeditor5-vue$/, replacement: path.resolve(__dirname, './src/test/stubs/ckeditor5-vue.js') },
             // Gaming-system stores that live in the consuming app, not in shared/.
-            { find: /^@\/stores\/(classes|races)$/, replacement: path.resolve(__dirname, './src/test/stubs/host-app-stores.js') },
+            { find: /^@\/stores\/(classes|races|gamingSystems)$/, replacement: path.resolve(__dirname, './src/test/stubs/host-app-stores.js') },
             // AWS Amplify is provided by the consuming apps; several stores/composables
             // import it unconditionally at module scope (see the stub files for detail).
             { find: /^aws-amplify\/auth$/, replacement: path.resolve(__dirname, './src/test/stubs/aws-amplify-auth.js') },

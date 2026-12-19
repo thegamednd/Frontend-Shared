@@ -658,6 +658,7 @@ import {
   gamingSystemIdForRuleset
 } from '@shared/constants/gamingSystems';
 import apiClient from '@shared/utils/api';
+import { countOwnedFreeRealms } from '@shared/utils/realmLimits';
 import {
   ClassicEditor,
   Essentials,
@@ -808,14 +809,12 @@ const gamingSystemFreeRealms = computed(() => {
 });
 
 const remainingRealms = computed(() => {
-  const gsId = import.meta.env.VITE_GAMING_SYSTEM_ID;
-  const ownedForGS = realmStore.arOwnedFreeRealms.filter(realm => {
-    const realmGsId = realm.GamingSystem?.classes;
-    const gsMatch = (typeof realmGsId === 'string' ? realmGsId : realmGsId?.GamingSystemID) || realm.GamingSystemID;
-    return gsMatch === gsId;
-  }).length;
-  const limit = gamingSystemFreeRealms.value;
-  return limit - ownedForGS;
+  const ownedForGS = countOwnedFreeRealms(
+    realmStore.arRealms,
+    accountStore.account?.AccountID,
+    import.meta.env.VITE_GAMING_SYSTEM_ID
+  );
+  return gamingSystemFreeRealms.value - ownedForGS;
 });
 
 const hasReachedRealmLimit = computed(() => {
