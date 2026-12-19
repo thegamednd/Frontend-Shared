@@ -788,7 +788,7 @@ const systemProductLabel = computed(() => {
 
 // Free realm limit — the account's Free Realms setting (account.Realms) wins. Without one,
 // apps that register the gamingSystems Pinia store (RF-Vue, TheGame-Vue) use the
-// per-gaming-system FreeRealms; otherwise the limit is 3.
+// per-gaming-system FreeRealms; otherwise the limit is 2.
 const freeRealmLimit = computed(() => {
   // The account's Free Realms setting wins; the gaming system value is only a default.
   const accountLimit = accountStore.account?.Realms;
@@ -800,7 +800,7 @@ const freeRealmLimit = computed(() => {
     const gs = gsStore?.getSystemById?.(gsId);
     if (gs?.FreeRealms !== undefined) return gs.FreeRealms;
   }
-  return 3;
+  return 2;
 });
 
 const gamingSystemFreeRealms = computed(() => {
