@@ -33,7 +33,7 @@
         <!-- User has reached realm limit -->
         <div v-if="realmLimitReached" class="realm-limit-reached">
           <h3>Realm Limit Reached</h3>
-          <p>You've reached your realm limit ({{ freeRealmLimit }} realm{{ freeRealmLimit > 1 ? 's' : '' }}).</p>
+          <p>You've reached your limit of {{ freeRealmLimit }} free realm{{ freeRealmLimit === 1 ? '' : 's' }}.</p>
           <p>To create additional realms, consider upgrading your account or request an invitation to join an existing realm.</p>
           <div class="actions">
             <button @click="checkUserRealmStatus" class="btn btn-secondary">
@@ -83,6 +83,7 @@ import { useUserStore } from '@shared/stores/user.js';
 import { useRealmStore } from '@shared/stores/realm.js';
 import { useAccountStore } from '@shared/stores/account.js';
 import apiClient from '@shared/utils/api';
+import { countOwnedFreeRealms } from '@shared/utils/realmLimits';
 
 const userStore = useUserStore();
 const realmStore = useRealmStore();
@@ -110,15 +111,22 @@ const freeRealmLimit = computed(() => {
   return 2;
 });
 
-// Check if user can create more realms based on gaming system limit
+// Only free realms the account owns count toward the limit; a user may belong to
+// any number of other people's realms.
+const ownedFreeRealmCount = computed(() => countOwnedFreeRealms(
+  realmStore.arRealms,
+  accountStore.account?.AccountID,
+  import.meta.env.VITE_GAMING_SYSTEM_ID
+));
+
 const canCreateMoreRealms = computed(() => {
   if (!accountStore.account) return false;
-  return realmStore.arRealms.length < freeRealmLimit.value;
+  return ownedFreeRealmCount.value < freeRealmLimit.value;
 });
 
 const realmLimitReached = computed(() => {
   if (!accountStore.account) return false;
-  return realmStore.arRealms.length >= freeRealmLimit.value;
+  return ownedFreeRealmCount.value >= freeRealmLimit.value;
 });
 
 const checkUserRealmStatus = async () => {
@@ -196,7 +204,7 @@ const formatExpirationDate = (ttl) => {
 const createNewRealm = async () => {
   // Double-check realm limit before allowing creation
   if (!canCreateMoreRealms.value) {
-    error.value = `You've reached your account's realm limit (${accountStore.account?.Realms || 1} realm${(accountStore.account?.Realms || 1) > 1 ? 's' : ''}). Please upgrade your account to create more realms.`;
+    error.value = `You've reached your limit of ${freeRealmLimit.value} free realm${freeRealmLimit.value === 1 ? '' : 's'}. Upgrade your account to create more realms.`;
     return;
   }
 

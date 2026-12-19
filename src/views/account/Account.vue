@@ -58,7 +58,7 @@
                         Your realms
                     </h2>
                     <p class="realms-summary">
-                        {{ realmStore.arOwnedRealms?.length || 0 }} of {{ freeRealmLimit }} realms owned
+                        {{ ownedFreeRealmCount }} of {{ freeRealmLimit }} free realms owned
                         <template v-if="features.hasShop">
                             <span aria-hidden="true">|</span>
                             <router-link to="/account/purchased-items">{{ purchasedItemsCount }} purchased {{ purchasedItemsCount === 1 ? 'item' : 'items' }}</router-link>
@@ -67,7 +67,7 @@
                 </div>
                 <div class="header-actions">
                     <button
-                        v-if="(realmStore.arOwnedRealms?.length || 0) < accountStore.account.Realms"
+                        v-if="ownedFreeRealmCount < freeRealmLimit"
                         @click="$router.push('/realm/create')"
                         class="create-realm-btn"
                     >
@@ -153,8 +153,8 @@
                     </div>
                     <h3>No realms yet</h3>
                     <!-- Show different content based on realm limit -->
-                    <div v-if="(realmStore.arOwnedRealms?.length || 0) >= accountStore.account?.Realms">
-                        <p>You've reached your account's realm limit ({{ accountStore.account?.Realms || 1 }} realm{{ (accountStore.account?.Realms || 1) > 1 ? 's' : '' }}).</p>
+                    <div v-if="ownedFreeRealmCount >= freeRealmLimit">
+                        <p>You've reached your limit of {{ freeRealmLimit }} free realm{{ freeRealmLimit === 1 ? '' : 's' }}.</p>
                         <p>To create additional realms, consider upgrading your account or request an invitation to join an existing realm.</p>
                     </div>
                     <div v-else>
@@ -246,6 +246,7 @@ import { useUserStore } from '@shared/stores/user';
 import { useRouter } from 'vue-router';
 import { canManageRealm } from '@shared/utils/realmAccess';
 import { realmRemovalDate, formatRemovalDate, formatLastOpened } from '@shared/utils/realmRemoval';
+import { countOwnedFreeRealms } from '@shared/utils/realmLimits';
 
 const accountStore = useAccountStore();
 const realmStore = useRealmStore();
@@ -262,6 +263,13 @@ const emits = defineEmits(['set-room']);
 
 // Free realm limit — the account's Free Realms setting (account.Realms), falling back to the
 // per-gaming-system FreeRealms (set by app's gamingSystems store at init), then 2.
+// Only free realms the account owns in this gaming system count toward the limit.
+const ownedFreeRealmCount = computed(() => countOwnedFreeRealms(
+    realmStore.arRealms,
+    accountStore.account?.AccountID,
+    import.meta.env.VITE_GAMING_SYSTEM_ID
+));
+
 const freeRealmLimit = computed(() => {
     // The account's Free Realms setting wins; the gaming system value is only a default.
     const accountLimit = accountStore.account?.Realms;
