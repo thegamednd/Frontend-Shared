@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import { features } from '@shared/config/features';
 import { trackPageView } from '@shared/composables/useGoogleAnalytics';
 import { useRealmStore } from '@shared/stores/realm';
@@ -246,11 +247,45 @@ export const sharedRoutes = [
     ] : []),
 ];
 
+// The realm an emailed link asked for, kept until it has been opened. It is in
+// sessionStorage because signing in with Google leaves the site and comes back.
+const PENDING_REALM_KEY = 'realmforge.pendingRealm';
+
+/** Reads the waiting realm id and forgets it, so a link is only followed once. */
+function takePendingRealm() {
+    const realmId = sessionStorage.getItem(PENDING_REALM_KEY);
+    sessionStorage.removeItem(PENDING_REALM_KEY);
+    return realmId;
+}
+
+/**
+ * Opens the waiting realm once the user has signed in and their realms have
+ * loaded, however long that takes. By then the app has started on the user's
+ * last realm, so a switch is followed by a reload.
+ */
+function openPendingRealmAfterSignIn(reload) {
+    const userStore = useUserStore();
+    const realmStore = useRealmStore();
+    const stop = watch(() => userStore.loaded && realmStore.loaded, async (ready) => {
+        if (!ready) return;
+        stop();
+        const realmId = takePendingRealm();
+        if (!realmId) return;
+        const previous = realmStore.activeRealmId;
+        try {
+            await realmStore.setActiveRealm(realmId);
+            if (previous !== realmId) reload();
+        } catch (err) {
+            console.error('Failed to set realm from deep link:', err);
+        }
+    });
+}
+
 /**
  * Shared beforeEach guard for realm deep-linking and active realm checks.
  * Call this from each app's router.beforeEach.
  */
-export function createRealmGuard(router) {
+export function createRealmGuard(router, { reload = () => window.location.reload() } = {}) {
     // Track page views in Google Analytics after each navigation
     router.afterEach((to) => {
         trackPageView(to.fullPath, to.meta?.title || document.title);
@@ -261,7 +296,7 @@ export function createRealmGuard(router) {
         // Handle ?realm=<realmId> deep-link
         if (!realmDeepLinkHandled && to.query.realm) {
             realmDeepLinkHandled = true;
-            const realmId = to.query.realm;
+            sessionStorage.setItem(PENDING_REALM_KEY, String(to.query.realm));
             const realmStore = useRealmStore();
             const userStore = useUserStore();
 
@@ -271,17 +306,25 @@ export function createRealmGuard(router) {
                 attempts++;
             }
 
-            if (realmStore.loaded) {
+            if (userStore.loaded && realmStore.loaded) {
                 try {
-                    await realmStore.setActiveRealm(realmId);
+                    await realmStore.setActiveRealm(takePendingRealm());
                 } catch (err) {
                     console.error('Failed to set realm from deep link:', err);
                 }
+            } else {
+                openPendingRealmAfterSignIn(reload);
             }
 
             const { realm, ...otherQuery } = to.query;
             next({ path: to.path, query: otherQuery, replace: true });
             return;
+        }
+
+        // Back from a sign-in that left the site: the link is no longer in the address.
+        if (!realmDeepLinkHandled && sessionStorage.getItem(PENDING_REALM_KEY)) {
+            realmDeepLinkHandled = true;
+            openPendingRealmAfterSignIn(reload);
         }
 
         const managerOnly = isRealmManagementPath(to.path);
