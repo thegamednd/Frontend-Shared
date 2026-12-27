@@ -1,6 +1,6 @@
 <template>
   <div class="realm-create" v-if="userStore.loaded">
-    <div class="create-container">
+    <div class="create-container" :class="{ 'at-limit': hasReachedRealmLimit }">
       <h2 class="create-header">
         <span>Create New Realm</span>
         <span class="header-actions">
@@ -18,6 +18,20 @@
         <div class="warning-content">
           <h3>Realm Limit Reached</h3>
           <p>You've reached your realm limit for this gaming system ({{ gamingSystemFreeRealms }} realm{{ gamingSystemFreeRealms > 1 ? 's' : '' }}). To create additional realms, upgrade your account or delete one of your free realms.</p>
+          <section v-if="ownedRealms.length" class="limit-realms" aria-labelledby="limit-realms-title">
+            <h4 id="limit-realms-title">Your realms</h4>
+            <ul>
+              <li v-for="realm in ownedRealms" :key="realm.RealmID">
+                <a :href="realmUrl(realm)" class="limit-realm-link">
+                  <span class="limit-realm-text">
+                    <span class="limit-realm-name">{{ realm.Name }}</span>
+                    <span v-if="formatLastOpened(realm.LastAccessedAt)" class="limit-realm-opened">Last opened {{ formatLastOpened(realm.LastAccessedAt) }}</span>
+                  </span>
+                  <span class="limit-realm-enter">Enter</span>
+                </a>
+              </li>
+            </ul>
+          </section>
           <button @click="cancel" class="btn btn-primary">
             <span class="material-symbols-outlined">arrow_back</span>
             Return to Account
@@ -658,7 +672,8 @@ import {
   gamingSystemIdForRuleset
 } from '@shared/constants/gamingSystems';
 import apiClient from '@shared/utils/api';
-import { countOwnedFreeRealms } from '@shared/utils/realmLimits';
+import { countOwnedFreeRealms, realmGamingSystemId } from '@shared/utils/realmLimits';
+import { formatLastOpened } from '@shared/utils/realmRemoval';
 import {
   ClassicEditor,
   Essentials,
@@ -820,6 +835,20 @@ const remainingRealms = computed(() => {
 const hasReachedRealmLimit = computed(() => {
   return remainingRealms.value <= 0;
 });
+
+// Realms offered at the limit: the ones this user owns that this app can open.
+const ownedRealms = computed(() => {
+  const accountId = accountStore.account?.AccountID;
+  if (!accountId) return [];
+  return realmStore.arRealms
+    .filter(realm => realm.AccountID === accountId
+      && realm.UserActive !== false
+      && (!gamingSystemId || realmGamingSystemId(realm) === gamingSystemId))
+    .sort((a, b) => (a.Name || '').localeCompare(b.Name || ''));
+});
+
+// Opened with a full page load, so the ?realm= deep link switches the active realm.
+const realmUrl = (realm) => router.resolve({ path: '/', query: { realm: realm.RealmID } }).href;
 
 // Calendar type detection
 const isUsingDefaultCalendar = computed(() => {
@@ -1600,7 +1629,8 @@ const save = async () => {
 };
 
 const cancel = () => {
-  if (confirm('Are you sure you want to cancel? Any unsaved changes will be lost.')) {
+  // At the realm limit the form is never shown, so there is nothing to lose.
+  if (hasReachedRealmLimit.value || confirm('Are you sure you want to cancel? Any unsaved changes will be lost.')) {
     router.push('/account');
   }
 };
@@ -1634,6 +1664,11 @@ const cancel = () => {
   gap: 1.5rem;
 }
 
+/* The page does not scroll, so a long realm list scrolls inside the panel. */
+.create-container.at-limit {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 /* Realm Limit Warning */
 .realm-limit-warning {
   background: rgba(255, 152, 0, 0.1);
@@ -1641,8 +1676,12 @@ const cancel = () => {
   border-radius: 8px;
   padding: 1.5rem;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 1rem;
+  align-self: start;
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
 .realm-limit-warning .warning-icon {
@@ -1660,6 +1699,75 @@ const cancel = () => {
   color: #D2B48C;
   margin: 0 0 1rem 0;
   line-height: 1.6;
+}
+
+.realm-limit-warning .warning-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.limit-realms {
+  margin: 0 0 1.25rem;
+}
+
+.limit-realms h4 {
+  color: var(--theme-accent);
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.limit-realms ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid color-mix(in srgb, var(--theme-accent) 25%, transparent);
+}
+
+.limit-realms li {
+  border-bottom: 1px solid color-mix(in srgb, var(--theme-accent) 25%, transparent);
+}
+
+.limit-realm-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 44px;
+  padding: 0.6rem 0.5rem;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.limit-realm-link:hover {
+  background: color-mix(in srgb, var(--theme-accent) 12%, transparent);
+}
+
+.limit-realm-link:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+.limit-realm-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.limit-realm-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.limit-realm-opened {
+  color: #D2B48C;
+  font-size: 0.85rem;
+}
+
+.limit-realm-enter {
+  flex-shrink: 0;
+  color: var(--theme-accent);
+  font-weight: 600;
 }
 
 .realm-limit-warning .btn {

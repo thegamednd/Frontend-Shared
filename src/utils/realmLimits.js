@@ -26,3 +26,21 @@ export function countOwnedFreeRealms(realms, accountId, gamingSystemId) {
         && (!gamingSystemId || realmGamingSystemId(realm) === gamingSystemId)
     ).length;
 }
+
+/** The account's Free Realms setting wins, then the gaming system's default, then 2. */
+export function freeRealmLimitFor(account, gamingSystem) {
+    if (typeof account?.Realms === 'number') return account.Realms;
+    if (typeof gamingSystem?.FreeRealms === 'number') return gamingSystem.FreeRealms;
+    return 2;
+}
+
+/**
+ * Free realms used and allowed in one gaming system. Without an account the use is
+ * unknown, so the system is not reported as full; the server still enforces the limit.
+ */
+export function freeRealmUsage(realms, account, gamingSystem) {
+    const limit = freeRealmLimitFor(account, gamingSystem);
+    if (!account?.AccountID) return { used: null, limit, full: false };
+    const used = countOwnedFreeRealms(realms, account.AccountID, gamingSystem?.ID);
+    return { used, limit, full: used >= limit };
+}
