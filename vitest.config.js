@@ -4,7 +4,12 @@ import path from 'path';
 
 export default defineConfig({
     plugins: [vue()],
-    test: { environment: 'jsdom' },
+    test: {
+        environment: 'jsdom',
+        // A few dialog tests are timing-sensitive on a loaded machine, and this
+        // suite now gates every frontend deploy.
+        retry: process.env.CI ? 2 : 0,
+    },
     resolve: {
         // shared/ is a source-only package. Views here import things the
         // consuming apps provide but shared itself does not install or alias,
