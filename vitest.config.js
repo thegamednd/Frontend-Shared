@@ -6,6 +6,7 @@ export default defineConfig({
     plugins: [vue()],
     test: {
         environment: 'jsdom',
+        setupFiles: ['./src/test/setup.js'],
         // A few dialog tests are timing-sensitive on a loaded machine, and this
         // suite now gates every frontend deploy.
         retry: process.env.CI ? 2 : 0,
